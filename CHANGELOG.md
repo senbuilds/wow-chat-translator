@@ -3,6 +3,14 @@
 程序安装包在官网下载：<https://wow.husen.ca>（启动器里点「检查更新」可以直接升级）。游戏插件也在 [CurseForge](https://www.curseforge.com/wow/addons/chatbridge-translator)。
 日期按 UTC。
 
+## 1.4.5（2026-11-28）
+- 修正：1.4.3 和 1.4.4 里，启动器底部的「找回余额」「自带模型」「检查更新」「繁體中文」点了没反应（只有「反馈问题」能点）。顶部「有新版本」横幅上的「立即更新」一直能用，可以用它升级到这一版。
+- 自带模型：逐家对照官方文档更新了服务商预设。DeepSeek 改用 `deepseek-flash`（`deepseek-chat` 已于 2026-07 停用）、OpenAI 改用 `gpt-6-luna`、Gemini 改用 `gemini-3.5-flash-lite`（`gemini-2.5-flash` 2026-12-01 停用）、智谱改用免费的 `glm-4.7-flash`；以前按预设保存的旧模型名会自动换成现在的，不用自己改。
+- 自带模型：新一代模型默认「先思考再回答」，翻聊天用不着，现在会自动关掉，更快也更省；译文里不再夹带「Translation:」之类的解释。
+- 自带模型窗口加了醒目提醒：魔兽专业词汇（黑话）的翻译是线上翻译服务专门训练出来的能力，自带模型没有，翻得准不准由你选的模型决定。
+- 兑换框空着点「兑换」会有提示；翻译页拉得很窄时，等待提示不再被截断。
+- Fix: footer links in the launcher did nothing in 1.4.3 / 1.4.4. Bring-your-own-model presets updated to each provider's current models (retired model names are mapped automatically) with "thinking" turned off for chat translation.
+
 ## 1.4.4（2026-11-28）
 - 反馈窗口分成两页：「我的反馈」列出你提过的每个问题（新回复、已回复、等回复、已解决一眼看清），点哪条就看哪条的对话、单独回复这一条；「提新问题」新开一条。有新回复时打开就停在那一条。
 - The feedback window now has two tabs: "My feedback" lists every ticket with its own conversation and reply box; "New issue" opens a new one.

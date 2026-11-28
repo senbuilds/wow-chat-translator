@@ -46,6 +46,7 @@ FONT = "Microsoft YaHei UI"
 DEVICE_RE = re.compile(r"^d_[0-9a-f]{32}$")
 PROMO_RE = re.compile(r"^(?!WOW-)[A-Z]{2,8}-[A-Z2-9]{5}$")    # 推广码，例如 ZAC-7KQ2M（兑换码都是 WOW- 开头）
 EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$")
+SELFTEST = os.environ.get("WOWTR_SELFTEST", "")         # 打包版自检：值是结果文件的路径（见 selftest）
 FEEDBACK_KINDS = [("no_translate", "装好了但不翻译 / 看不到译文"), ("connect", "连不上游戏或翻译服务"),
                   ("billing", "充值、兑换码、余额"), ("wrong_translation", "翻译不对 / 黑话翻错"),
                   ("suggestion", "功能建议"), ("other", "其他")]
@@ -62,15 +63,18 @@ CARD, CARD_LINE, LINE_SOFT = "#24170f", "#3d2c20", "#2e2119"     # 卡片底色�
 UI_SCALES = (100, 125, 150, 175, 200, 225, 250, 300)            # assets/ui 里预先生成的缩放比例
 # 自带模型的服务商预设：(名字, 接口地址, 默认模型, 密钥在哪拿)。都是 OpenAI 兼容接口；模型名各家会换代，填好后可以手改。
 OWN_PROVIDERS = [
-    ("DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat", "密钥在 platform.deepseek.com →「API keys」里创建。"),
-    ("OpenAI", "https://api.openai.com/v1", "gpt-4o-mini", "密钥在 platform.openai.com →「API keys」里创建。"),
-    ("Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash",
-     "密钥在 aistudio.google.com →「Get API key」里创建。"),
-    ("Claude（Anthropic）", "https://api.anthropic.com/v1", "claude-haiku-5-5", "密钥在 console.anthropic.com →「API Keys」里创建。"),
+    # 2026-11-28 逐家对照官方文档核实过：接口地址、现行模型名、哪里拿密钥。模型换代很快，发版前跑 tests/own_providers_check.py。
+    ("DeepSeek", "https://api.deepseek.com", "deepseek-flash", "密钥在 platform.deepseek.com →「API keys」里创建。"),
+    ("OpenAI", "https://api.openai.com/v1", "gpt-6-luna",
+     "密钥在 platform.openai.com →「API keys」里创建。OpenAI 不向中国大陆提供服务。"),
+    ("Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-3.5-flash-lite",
+     "密钥在 aistudio.google.com →「Get API key」里创建。Gemini 不向中国大陆提供服务。"),
+    ("Claude（Anthropic）", "https://api.anthropic.com/v1", "claude-haiku-5-5",
+     "密钥在 platform.claude.com →「API Keys」里创建。Claude 不向中国大陆提供服务。"),
     ("通义千问（阿里云百炼）", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus", "密钥在阿里云百炼控制台 →「API-KEY」里创建。"),
-    ("智谱 GLM", "https://open.bigmodel.cn/api/paas/v4", "glm-4-flash", "密钥在 open.bigmodel.cn →「API 密钥」里创建。"),
-    ("硅基流动 SiliconFlow", "https://api.siliconflow.cn/v1", "Qwen/Qwen2.5-7B-Instruct", "密钥在 cloud.siliconflow.cn →「API 密钥」里创建。"),
-    ("OpenRouter", "https://openrouter.ai/api/v1", "openai/gpt-4o-mini", "密钥在 openrouter.ai →「Keys」里创建；模型名照它网站上的写。"),
+    ("智谱 GLM", "https://open.bigmodel.cn/api/paas/v4", "glm-4.7-flash", "密钥在 open.bigmodel.cn →「API 密钥」里创建。这个模型免费。"),
+    ("硅基流动 SiliconFlow", "https://api.siliconflow.cn/v1", "Qwen/Qwen2.5-7B-Instruct", "密钥在 cloud.siliconflow.cn →「API 密钥」里创建。这个模型免费。"),
+    ("OpenRouter", "https://openrouter.ai/api/v1", "openai/gpt-6-luna", "密钥在 openrouter.ai →「Keys」里创建；模型名照它网站上的写。"),
     ("本机 Ollama", "http://127.0.0.1:11434/v1", "qwen2.5:7b", "不用密钥。模型名填你用 ollama pull 下载的那个。"),
     ("本机 LM Studio", "http://127.0.0.1:1234/v1", "local-model", "不用密钥。先在 LM Studio 的 Developer 页面启动服务器，模型名照它显示的填。"),
     ("自己填（其他 OpenAI 兼容接口）", "", "", "接口地址以 http:// 或 https:// 开头，一般以 /v1 结尾。"),
@@ -415,6 +419,7 @@ class Link(tk.Label):
         self.command, self.enabled, self.alert = command, True, False
         self.bind("<Enter>", lambda e: self.enabled and self.configure(fg=GOLD))
         self.bind("<Leave>", lambda e: self.configure(fg=self._rest_color()))
+        self.bind("<ButtonRelease-1>", lambda e: self.enabled and self.command())
 
     def _rest_color(self):
         return (BAD if self.alert else TEXT) if self.enabled else OFF_TEXT
@@ -423,7 +428,6 @@ class Link(tk.Label):
         """红色角标（客服回复了反馈）。"""
         self.alert = on
         self.configure(text=text, fg=self._rest_color())
-        self.bind("<ButtonRelease-1>", lambda e: self.enabled and self.command())
 
     def set(self, text=None, enabled=None):
         if text is not None:
@@ -498,6 +502,8 @@ class Launcher:
         self.updating = False        # 正在下载 / 安装更新：两个「立即更新」按钮都不能再点
 
         root = self.root = tk.Tk()
+        if SELFTEST:
+            root.attributes("-alpha", 0.0)       # 打包版自检：窗口全程透明，不打扰正在用电脑的人
         root.title(WINDOW_TITLE)
         dark_titlebar(root)
         root.configure(bg=BG)
@@ -998,15 +1004,21 @@ class Launcher:
             self._stuck_said = None
         waiting = phase in self.STUCK_TEXT
         stuck = waiting and time.time() - self._phase_since > self.STUCK_AFTER
-        if phase == "addon" and not getattr(self, "_disabled_said", False):
-            # 找到游戏了但没收到插件信号：先看是不是哪个角色把插件关了（这种不用等 3 分钟，直接说）
-            off = disabled_characters(self.game_dir, self.flavor.get())
-            if off and not self.cdk_msg.cget("text"):
-                self._disabled_said = True
-                self.say("角色 %s 没启用 ChatBridge 插件：在游戏里按 Esc → 插件，勾上 ChatBridge，再输入 /reload。"
-                         % "、".join(off[:3]), fg=WARN)
+        if phase == "addon" and not getattr(self, "_disabled_said", None):
+            # 找到游戏了但没收到插件信号：看是不是哪个角色把插件关了（这种不用等 3 分钟）。
+            # 等 20 秒再说（登录、过加载画面时本来就暂时没信号），之后每 15 秒看一次，别每秒扫硬盘
+            waited = time.time() - self._phase_since
+            if waited > 20 and time.time() - getattr(self, "_disabled_checked", 0) > 15:
+                self._disabled_checked = time.time()
+                off = disabled_characters(self.game_dir, self.flavor.get())
+                if off and not self.cdk_msg.cget("text"):
+                    self._disabled_said = ("角色 %s 没启用 ChatBridge 插件：在游戏里按 Esc → 插件，勾上 ChatBridge，再输入 /reload。"
+                                           % "、".join(off[:3]))
+                    self.say(self._disabled_said, fg=WARN)
         elif phase != "addon":
-            self._disabled_said = False
+            if getattr(self, "_disabled_said", None) and self.cdk_msg.cget("text") == i18n.t(self._disabled_said):
+                self.say("")                         # 接上了（或游戏关了）：这句提示收起来
+            self._disabled_said = None
         self.run_dot.configure(fg=(WARN if waiting else GOOD) if on else DIM)
         self.run_label.configure(text=(self.STUCK_TEXT[phase][0] if waiting else "翻译运行中") if on else "未启动")
         if stuck and not self._stuck_said and not self.cdk_msg.cget("text"):
@@ -1272,6 +1284,7 @@ class Launcher:
     def redeem(self):
         code = self.cdk.get().strip()
         if not code:
+            self.cdk_msg.configure(text="先把兑换码或推广码粘贴进来。", fg=BAD)     # 空着点也要有反应
             return
         if self.cfg.get("token"):
             self.cdk_msg.configure(text="你用的是不限额口令，不需要兑换。", fg=DIM)
@@ -1780,13 +1793,25 @@ class Launcher:
         wrap = int(380 * self.k)
         m = self.cfg.get("own_model") or {}
         tk.Label(body, text="用你自己的模型翻译：选一家服务商，把密钥粘进来就能用。\n"
-                            "打开后翻译不经过线上服务、不扣额度；密钥只存在这台电脑上，只发给你选的这家。\n"
-                            "注意：线上服务专门调教过魔兽黑话，自带模型没有这部分。",
+                            "打开后翻译不经过线上服务、不扣额度；密钥只存在这台电脑上，只发给你选的这家。",
                  bg=BG, fg=DIM, font=(FONT, 9), anchor="w", justify="left", wraplength=int(520 * self.k)).pack(fill="x")
+        # 醒目提醒（Sen 2026-11-28）：黑话翻译是线上服务的能力，自带模型翻得准不准和我们无关
+        warn = tk.Frame(body, bg=CARD, highlightthickness=1, highlightbackground=WARN)
+        warn.pack(fill="x", pady=(8, 0))
+        tk.Label(warn, text="请注意：魔兽专业词汇（黑话）的翻译，是我们自研的云端模型经过专门训练后才有的能力，仅限线上翻译服务。"
+                            "自带模型没有这项能力，翻得准不准由你选的模型决定，与我们无关。",
+                 bg=CARD, fg=WARN, font=(FONT, 9), anchor="w", justify="left",
+                 wraplength=int(500 * self.k)).pack(fill="x", padx=int(10 * self.k), pady=int(8 * self.k))
         # 服务商预设：选了就把接口地址和模型名填好，只差密钥。都能再手改；「自己填」就是以前的三个空格。
         tk.Label(body, text="服务商", bg=BG, fg=TEXT, font=(FONT, 9), anchor="w").pack(fill="x", pady=(8, 2))
         names = [i18n.t(pv[0]) for pv in OWN_PROVIDERS]
-        saved = next((i18n.t(pv[0]) for pv in OWN_PROVIDERS if pv[1] and pv[1] == m.get("base_url", "").rstrip("/")),
+
+        def same_base(preset, saved_base):
+            """保存的地址是不是这家预设的（DeepSeek 以前的预设带 /v1，现在官方写法不带，两种都算）。"""
+            a, b = preset.rstrip("/"), (saved_base or "").rstrip("/")
+            return bool(a) and (a == b or a + "/v1" == b)
+
+        saved = next((i18n.t(pv[0]) for pv in OWN_PROVIDERS if same_base(pv[1], m.get("base_url", ""))),
                      names[-1] if m.get("base_url") else names[0])
         provider = tk.StringVar(value=saved)
         menu = tk.OptionMenu(body, provider, *names)
@@ -1801,7 +1826,7 @@ class Launcher:
         model = self.field(body, "模型名", m.get("model", ""))
 
         saved_url = (m.get("base_url") or "").rstrip("/")
-        saved_is_preset = any(pv[1] and pv[1] == saved_url for pv in OWN_PROVIDERS)
+        saved_is_preset = any(same_base(pv[1], saved_url) for pv in OWN_PROVIDERS)
         last = {"name": saved}               # 下拉框上一次选的是哪家：重选同一家不算「换了服务商」
 
         def put(entry, value):
@@ -1819,7 +1844,7 @@ class Launcher:
                 put(model, pv[2])
             changed, last["name"] = provider.get() != last["name"], provider.get()
             if switched and changed:
-                back_to_saved = bool(saved_url) and (pv[1] == saved_url or (not pv[1] and not saved_is_preset))
+                back_to_saved = bool(saved_url) and (same_base(pv[1], saved_url) or (not pv[1] and not saved_is_preset))
                 if back_to_saved:
                     put(url, m.get("base_url", ""))
                     put(key, m.get("api_key", ""))
@@ -1828,11 +1853,16 @@ class Launcher:
                     if key.get().strip() and not pv[1].startswith("http://127.0.0.1"):   # 本机模型不用密钥，不提这句
                         note += "\n换了服务商，密钥要重新粘贴。"
                     key.delete(0, "end")
-            hint.configure(text=i18n.t(note))
+            hint.configure(text=i18n.t(note), fg=DIM)
 
+        current_name = app.own_model_name(m.get("base_url"), m.get("model", ""))
+        if m.get("model") and current_name != m.get("model"):
+            put(model, current_name)             # 以前保存的模型名已经被服务商停用：填上现在的名字（点「保存」才写进配置）
         provider.trace_add("write", pick)
         # 打开对话框时：以前填过的一律不动（不能被默认值盖掉）；第一次打开按默认那家填好地址和模型名
         pick(fill=not m.get("base_url"), switched=False)
+        if m.get("model") and current_name != m.get("model"):
+            hint.configure(text=i18n.t("「%s」已经被服务商停用，已换成现在的「%s」，点「保存」生效。") % (m["model"], current_name), fg=WARN)
         on = tk.BooleanVar(value=bool(m.get("enabled")))
         tk.Checkbutton(body, text="使用自带模型（取消勾选就回到线上翻译服务）", variable=on, bg=BG, fg=TEXT,
                        selectcolor=FIELD, activebackground=BG, activeforeground=GOLD, font=(FONT, 9),
@@ -2039,11 +2069,79 @@ def release_single_instance():
         _instance_mutex = None
 
 
+def selftest(out_path):
+    """打包版自检（发版前对着 dist 里的 exe 跑，见 tests/frozen_selftest.py）：窗口全程透明，用真实的鼠标事件点
+    底部每个文字按钮，三个对话框都得开得出来，所有按钮都得有点击绑定。结果写成 JSON 后退出。
+    只在设了 WOWTR_SELFTEST 时走到这里；配置用 WOWTR_CONFIG 指到临时目录，不碰真实配置，不装插件、不联网检查更新。"""
+    result = {"version": APP_VERSION, "ok": False, "checks": [], "errors": []}
+
+    def note(ok, what):
+        result["checks"].append([bool(ok), what])
+
+    def walk(w):
+        out = []
+        for c in w.winfo_children():
+            out.append(c)
+            out += walk(c)
+        return out
+
+    def click(w):
+        w.update_idletasks()
+        x, y = max(1, w.winfo_width() // 2), max(1, w.winfo_height() // 2)
+        for ev in ("<Enter>", "<ButtonPress-1>", "<ButtonRelease-1>"):
+            w.event_generate(ev, x=x, y=y)
+        app_.root.update()
+
+    for name in ("auto_update_addon", "write_addon_lang", "install_if_missing", "restart_overlay"):
+        setattr(Launcher, name, lambda self, *a, **k: None)
+    app_ = Launcher()
+    app_.root.report_callback_exception = lambda *a: result["errors"].append("".join(traceback.format_exception(*a))[-600:])
+
+    def run():
+        try:
+            widgets = walk(app_.root)
+            links = [w for w in widgets if isinstance(w, Link)]
+            buttons = [w for w in widgets if isinstance(w, WowButton)]
+            note(len(links) == 5, "底部 5 个文字按钮都在")
+            for w in links + buttons:
+                note(bool(w.bind("<ButtonRelease-1>")), "「%s」有点击绑定" % (w.text if isinstance(w, WowButton) else w.cget("text")))
+            for w in links:
+                label = w.cget("text")
+                if label in ("繁體中文", "简体中文"):
+                    continue                     # 会重启程序
+                before = [t for t in app_.root.winfo_children() if isinstance(t, tk.Toplevel)]
+                click(w)
+                new = [t for t in app_.root.winfo_children() if isinstance(t, tk.Toplevel) and t not in before]
+                for t in new:
+                    t.attributes("-alpha", 0.0)
+                acted = bool(new) or not w.enabled or "检查更新" in app_.update_label.cget("text")                     or "正在检查" in app_.update_label.cget("text")
+                note(acted, "真点「%s」有反应" % label)
+                for t in new:
+                    inner = [x for x in walk(t) if isinstance(x, WowButton)]
+                    note(len(inner) >= 2, "「%s」窗口里有 %d 个按钮" % (label, len(inner)))
+                    t.destroy()
+                app_.root.update()
+        except Exception:
+            result["errors"].append(traceback.format_exc()[-800:])
+        result["ok"] = bool(result["checks"]) and all(c[0] for c in result["checks"]) and not result["errors"]
+        try:
+            with open(out_path, "w", encoding="utf-8") as f:
+                json.dump(result, f, ensure_ascii=False, indent=1)
+        finally:
+            app_.closed = True
+            os._exit(0 if result["ok"] else 1)
+
+    app_.root.after(2500, run)
+    app_.run()
+
+
 def main():
     try:
         ctypes.windll.shcore.SetProcessDpiAwareness(2)
     except Exception:
         pass
+    if SELFTEST:
+        return selftest(SELFTEST)
     if not claim_single_instance():
         return
     Launcher().run()
