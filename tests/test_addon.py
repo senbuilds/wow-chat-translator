@@ -408,8 +408,8 @@ def main():
 
     # 版本号：插件和 toc 一致
     with open(os.path.join(ROOT, "addon", "ChatBridge", "ChatBridge.toc"), encoding="utf-8") as f:
-        assert "## Version: 2.13\n" in f.read()
-    assert lua.eval("ChatBridge.VERSION") == b"2.13"
+        assert "## Version: 2.14\n" in f.read()
+    assert lua.eval("ChatBridge.VERSION") == b"2.14"
 
     # 1) 发话时的链接占位符：新引擎的 |cnIQ4: 颜色写法和老的 |cff…… 都认，编号按出现顺序
     newstyle = "|cnIQ4:|Hitem:19019::::::::70:::::|h[雷霆之怒]|h|r"
@@ -646,7 +646,7 @@ def main():
     lua.eval("ChatBridge.Announce")()
     before = len(seen)
     pump(5.0)
-    assert out(before) == ["@\t2.13\tSenhu"] * 2, out(before)      # 位置发不了，「我在线」照发
+    assert out(before) == ["@\t2.14\tSenhu"] * 2, out(before)      # 位置发不了，「我在线」照发
     lua.execute(b"ChatBridge.PageRect = realPageRect; "
                 b"for _, f in ipairs(frames) do if f.name == 'ChatBridgePanel' then f.l = 210 end end")
     pump(1.0)
@@ -706,6 +706,69 @@ def main():
     fire(b"PLAYER_ENTERING_WORLD")
     fire(b"PLAYER_ENTERING_WORLD")
     assert said == 1 and printed_count("已加载。点") == 1, (said, printed_count("已加载。点"))
+
+    # 13) 2.14：自己发出去的密语、关着 / 没选频道看得出来、翻译页不出屏、建到一半能重建、等物品名字时不乱序
+    lua.execute(b'ChatBridge.ApplyPreset("team"); ChatBridgeDB.enabled = true')
+    pump(6.0)                                      # 上一段过了两次加载画面，先等补发的「我在线」发完
+    # 自己发出去的密语：名字位置是「→收信人」，带「这是我」的记号（电脑程序不翻、不扣额度），不算未读、不算「收到聊天」
+    lua.execute(b"ChatBridgeDB.lastChatAt = nil")
+    before = len(seen)
+    fire(b"CHAT_MSG_WHISPER_INFORM", b"omw, 2 min", b"Friend-Stormrage", b"", b"", b"", b"", 0, 0, b"", 0, 1, b"Player-9-FRIEND")
+    fire(b"CHAT_MSG_WHISPER", b"ok ty", b"Friend-Stormrage", b"", b"", b"", b"", 0, 0, b"", 0, 1, b"Player-9-FRIEND")
+    pump(1.2)
+    assert out(before) == ["H\t\u2192Friend\x1f\x1e\tomw, 2 min", "H\tFriend\tok ty"], out(before)
+    lua.execute(b"ChatBridgeDB.lastChatAt = nil")
+    fire(b"CHAT_MSG_WHISPER_INFORM", b"again", b"Friend-Stormrage")
+    pump(0.6)
+    assert lua.eval("ChatBridgeDB.lastChatAt") is None, "自己发出去的密语不该记成「上次收到聊天」"
+    lua.execute(b'secrets["hidden out"] = true')
+    before = len(seen)
+    fire(b"CHAT_MSG_WHISPER_INFORM", b"hidden out", b"Friend-Stormrage")
+    pump(0.6)
+    assert out(before) == [], "自己发的话读不到时不用提示「有新消息」"
+
+    # 关着 / 没选频道：按钮上写明，展开翻译页时再说一声
+    assert lua.eval("ChatBridge.PausedLabel()") is None
+    lua.eval("SlashCmdList.CHATBRIDGE")(b"off")
+    assert lua.eval("ChatBridge.PausedLabel()").decode() == "已关闭"
+    said = printed_count("翻译现在是关着的")
+    toggle()
+    toggle()
+    assert printed_count("翻译现在是关着的") == said + 1, "关着的时候展开翻译页要提示一次"
+    lua.eval("SlashCmdList.CHATBRIDGE")(b"on")
+    assert lua.eval("ChatBridge.PausedLabel()") is None
+    lua.execute(b'ChatBridge.ApplyPreset("none")')
+    assert lua.eval("ChatBridge.PausedLabel()").decode() == "未选频道"
+    lua.execute(b'ChatBridge.ApplyPreset("team")')
+    assert lua.eval("ChatBridge.PausedLabel()") is None
+
+    # 翻译页不出屏：按钮在屏幕左边 → 翻译页往右挪；按钮在屏幕底边 → 翻译页摆到按钮上方
+    lua.execute(b"ChatBridgeDB.panelBox = { w = 400, h = 200 }")
+    for left, top, dx, above in ((600, 700, 0, False), (10, 700, 326, False), (600, 120, 0, True), (10, 120, 326, True)):
+        lua.execute(("for _, f in ipairs(frames) do if f.name == 'ChatBridgePageButton' then "
+                     "f.l, f.t, f.w, f.h = %d, %d, 64, 20 end end; UIParent.h = 768; "
+                     "ChatBridge.Replace({ w = 400, h = 200 })" % (left, top)).encode())
+        got = (lua.eval("ChatBridge.panelPlaced.dx"), lua.eval("ChatBridge.panelPlaced.above"))
+        assert got == (dx, above), ((left, top), got)
+
+    # 翻译页建到一半出过错：下次过加载画面能重建
+    lua.execute(b"ChatBridge.pageBuilt = false")
+    fire(b"PLAYER_ENTERING_WORLD")
+    assert lua.eval("ChatBridge.pageBuilt") is True
+    assert not any("没建成".encode() in bytes(p) for p in lua.eval("printed").values())
+    pump(6.0)
+
+    # 等物品名字的那 0.4 秒里来的消息排在它后面，不抢到前面去
+    before = len(seen)
+    fire(b"CHAT_MSG_PARTY", ("first " + link % (4242, "Unknown Blade")).encode(), b"Mate")
+    fire(b"CHAT_MSG_PARTY", b"second line", b"Mate")
+    fire(b"CHAT_MSG_PARTY", b"third line", b"Mate")
+    pump(1.0)
+    assert [p for p in out(before) if not p.startswith("@")] == [], "还在等名字，后来的消息不该先出来"
+    lua.eval("runtimers")()
+    pump(2.0)
+    got = [p for p in out(before) if p.startswith("P\t")]
+    assert got == ["P\tMate\tfirst [Unknown Blade]", "P\tMate\tsecond line", "P\tMate\tthird line"], got
 
     print("addon tests passed:", len(seen), "frames decoded")
 

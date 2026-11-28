@@ -10,7 +10,7 @@
 ChatBridge = {}
 local CB = ChatBridge
 
-CB.VERSION = "2.13"
+CB.VERSION = "2.14"
 CB.COLS, CB.ROWS, CB.CELL, CB.HEADER = 64, 8, 4, 8
 CB.MAX_PAYLOAD = math.floor((CB.COLS * CB.ROWS - CB.HEADER) * 6 / 8) - 5
 CB.HOLD = 0.25          -- 每条消息的色块显示秒数
@@ -48,8 +48,13 @@ local CODES = {
     CHAT_MSG_INSTANCE_CHAT = "I", CHAT_MSG_INSTANCE_CHAT_LEADER = "I",
     CHAT_MSG_GUILD = "G", CHAT_MSG_OFFICER = "O",
     CHAT_MSG_WHISPER = "H", CHAT_MSG_BN_WHISPER = "B",
+    CHAT_MSG_WHISPER_INFORM = "H", CHAT_MSG_BN_WHISPER_INFORM = "B",   -- 自己发出去的密语（见 OUTGOING）
     CHAT_MSG_CHANNEL = "C",
 }
+
+-- 自己发出去的密语：事件里的「发言人」其实是收信人。翻译页里显示成「→收信人: 你说的话」，带上「这是我」的记号，
+-- 电脑程序就不会把它当成别人的话拿去翻译、扣额度。没有这两条时，一场密语对话在翻译页里只看得到对方那一半。
+local OUTGOING = { CHAT_MSG_WHISPER_INFORM = true, CHAT_MSG_BN_WHISPER_INFORM = true }
 
 -- 「只看队友」预设保留的类型：小队、团队、团队通知、副本，以及发给你的密语
 local TEAM_CODES = { P = true, R = true, X = true, I = true, H = true, B = true }
@@ -72,6 +77,17 @@ CB.CHANNELS = {
 function CB.SetSub(code, on)
     ChatBridgeDB.subs[code] = on and true or false
     if CB.RefreshSettings then CB.RefreshSettings() end
+    if CB.RefreshButton then CB.RefreshButton() end
+end
+
+-- 现在为什么什么都不会翻：nil = 正常；否则是写在「翻译」按钮上的几个字。
+-- 以前 /cb off 或者把频道全取消以后，按钮和翻译页看起来一切正常，只是没有译文，像坏了一样。
+function CB.PausedLabel()
+    if not ChatBridgeDB.enabled then return L("已关闭") end
+    for _, c in ipairs(CB.CHANNELS) do
+        if ChatBridgeDB.subs[c[1]] then return nil end
+    end
+    return L("未选频道")
 end
 
 -- preset: "team" 只看队友；"all" 全部；"none" 全不翻
@@ -81,6 +97,7 @@ function CB.ApplyPreset(preset)
         ChatBridgeDB.subs[code] = (preset == "all") or (preset == "team" and TEAM_CODES[code] or false)
     end
     if CB.RefreshSettings then CB.RefreshSettings() end
+    if CB.RefreshButton then CB.RefreshButton() end
 end
 
 ---------------------------------------------------------------------------
@@ -345,8 +362,17 @@ local function onChat(event, text, sender, guid, bnSenderID)
     local code = CODES[event]
     if not code or not ChatBridgeDB.enabled then return end
     if not ChatBridgeDB.subs[code] then return end   -- 没订阅这个频道
+    local outgoing = OUTGOING[event]
+
+    -- 前面有一条消息在等物品名字（见下面 LocalizeLinks 那段）：后来的消息也排在它后面，等它一起发，
+    -- 不然它们会先显示出来，翻译页里的顺序就和游戏里不一样了。
+    if CB.held and not CB.retrying then
+        CB.held[#CB.held + 1] = { event, text, sender, guid, bnSenderID }
+        return
+    end
 
     if isSecret(text) then
+        if outgoing then return end              -- 自己发的话读不到就算了，不用提示「有新消息」
         -- 副本限制期间读不到内容，只告诉小程序「有一条读不到的消息」，10 秒最多一次
         local now = GetTime()
         if now - lastSecretNotice > 10 then
@@ -366,7 +392,7 @@ local function onChat(event, text, sender, guid, bnSenderID)
         local ok, mine = pcall(UnitGUID, "player")
         if ok and not isSecret(mine) and type(mine) == "string" and mine ~= "" then myGuid = mine end
     end
-    local isMe = (myGuid ~= nil and guid == myGuid)
+    local isMe = outgoing or (myGuid ~= nil and guid == myGuid)
 
     local name = "?"
     if code == "B" then name = bnName(bnSenderID) or "?" end
@@ -376,6 +402,7 @@ local function onChat(event, text, sender, guid, bnSenderID)
         name = CB.StripEscapes(name)
         if name == "" then name = "?" end
     end
+    if outgoing then name = "→" .. name end      -- 发出去的密语：名字位置写「→收信人」
 
     -- 链接换成本机客户端里的名字。整条消息只在这里查一遍，后面只剥转义（StripEscapes），不要再调 Clean。
     -- 链接里有本机还没缓存的物品：让客户端去取名字，0.4 秒后把这条消息从头再走一遍（那次不再等，取不到就用原名）
@@ -384,9 +411,12 @@ local function onChat(event, text, sender, guid, bnSenderID)
         for _, id in ipairs(missing) do
             if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
         end
+        CB.held = { { event, text, sender, guid, bnSenderID } }     -- 这 0.4 秒里来的消息都排在它后面
         C_Timer.After(0.4, function()
+            local list = CB.held or {}
+            CB.held = nil
             CB.retrying = true
-            pcall(CB.OnChat, event, text, sender, guid, bnSenderID)
+            for _, m in ipairs(list) do pcall(CB.OnChat, m[1], m[2], m[3], m[4], m[5]) end
             CB.retrying = false
         end)
         return
@@ -397,7 +427,7 @@ local function onChat(event, text, sender, guid, bnSenderID)
     -- 有聊天要翻的时候，如果翻译页位置有一阵没发了，顺手先补发一次：
     -- 小程序可能是进游戏以后才启动的，错过了加载时发的那次
     if CB.RefreshRectIfStale then CB.RefreshRectIfStale() end
-    local hex = classHex(guid)
+    local hex = (not outgoing) and classHex(guid) or nil     -- 发出去的密语：事件里的 GUID 是收信人的，不拿来上色
     if isMe then
         -- 「这是我」的记号：名字 \031 职业色（可以空着）\030。旧版电脑程序不认识 \030，只会当成没有职业色，名字照常显示。
         name = name .. "\031" .. (hex or "") .. "\030"
@@ -661,9 +691,16 @@ end
 local function refreshButton()
     if not pageButton then return end
     local on = panel:IsShown()
+    local paused = CB.PausedLabel()
+    if paused then
+        pageButton.label:SetText(paused)                   -- 关着 / 没选频道：按钮变暗红，写明原因
+        pageButton.bg:SetColorTexture(0.42, 0.12, 0.10, 0.9)
+        return
+    end
     pageButton.label:SetText(on and L("翻译") or (unread > 0 and (L("翻译 ") .. unread) or L("翻译")))
     pageButton.bg:SetColorTexture(on and 0.16 or 0.05, on and 0.42 or 0.06, on and 0.62 or 0.08, 0.9)
 end
+CB.RefreshButton = refreshButton
 
 function CB.TogglePage(show)
     if not panel then return end
@@ -672,6 +709,14 @@ function CB.TogglePage(show)
     if show then panel:Show(); unread = 0 else panel:Hide() end
     refreshButton()
     sendRect(true)
+    if show then
+        local paused = CB.PausedLabel()
+        if paused == L("已关闭") then
+            print(PREFIX .. L("翻译现在是关着的，不会有译文。输入 /cb on 打开。"))
+        elseif paused then
+            print(PREFIX .. L("还没有勾选要翻译的频道，不会有译文。右键「翻译」按钮勾选。"))
+        end
+    end
 end
 
 -- 在「聊天译文」和「用量」两页之间切换。用量内容由小程序画（只显示还能翻多少条）
@@ -713,7 +758,23 @@ local function placePanel()
     end
     panel:ClearAllPoints()
     panel:SetSize(w, h)
-    panel:SetPoint("TOPRIGHT", pageButton, "BOTTOMRIGHT", 0, -3)
+    -- 平时翻译页的右上角贴在按钮正下方。按钮被拖到屏幕左边 / 底边时，照这样摆翻译页会有一部分出屏
+    -- （连左下角的缩放角标都够不着）：左边不够就往右挪，下面不够、上面更宽敞就改成摆在按钮上方。
+    local dx, above = 0, false
+    local bl, bt, bw, bh = pageButton:GetLeft(), pageButton:GetTop(), pageButton:GetWidth(), pageButton:GetHeight()
+    local screenH = UIParent and UIParent.GetHeight and UIParent:GetHeight()
+    if bl and bt and bw and bh then
+        local left = bl + bw - w
+        if left < 0 then dx = -left end
+        local below = bt - bh - 3                   -- 按钮下方有多高的地方
+        if below < h and screenH and (screenH - bt - 3) > below then above = true end
+    end
+    if above then
+        panel:SetPoint("BOTTOMRIGHT", pageButton, "TOPRIGHT", dx, 3)
+    else
+        panel:SetPoint("TOPRIGHT", pageButton, "BOTTOMRIGHT", dx, -3)
+    end
+    CB.panelPlaced = { dx = dx, above = above }     -- 测试用
 end
 
 -- 缩放结束：记住新大小，并重新贴回按钮下方
@@ -734,6 +795,12 @@ local function placeButton()
     end
 end
 
+-- 测试用：按给定大小把翻译页重新摆一次
+function CB.Replace(box)
+    ChatBridgeDB.panelBox = box
+    placePanel()
+end
+
 -- 把按钮和翻译页放回默认位置（贴着主聊天框）
 function CB.ResetLayout()
     if not panel then return end
@@ -744,7 +811,12 @@ function CB.ResetLayout()
 end
 
 local function buildPage()
-    if panel or not ChatFrame1 then return end
+    if CB.pageBuilt or not ChatFrame1 then return end
+    -- 上次建到一半出错留下的半成品：藏起来重新建。以前只看 panel 在不在，半成品也算「建过了」，
+    -- 这次登录就一直没有「翻译」按钮。
+    if panel then pcall(panel.Hide, panel) end
+    if pageButton then pcall(pageButton.Hide, pageButton) end
+    panel, pageButton = nil, nil
     panel = CreateFrame("Frame", "ChatBridgePanel", UIParent)
     panel:SetFrameStrata("MEDIUM")
     panel:EnableMouse(true)
@@ -861,6 +933,7 @@ local function buildPage()
         self:StopMovingOrSizing()
         dragging = false
         pcall(saveBox, self, "buttonBox", false)
+        pcall(placePanel)                    -- 按钮换了地方：翻译页重新摆一次（靠边时不出屏）
         sendRect(true)
     end)
     pageButton.bg = pageButton:CreateTexture(nil, "BACKGROUND")
@@ -886,6 +959,7 @@ local function buildPage()
 
     if ChatBridgeDB.page then panel:Show() end
     refreshButton()
+    CB.pageBuilt = true
 end
 
 -- 加载画面会挡住色块，那期间发的东西小程序收不到。所以每次加载画面结束后
@@ -1139,6 +1213,7 @@ SlashCmdList.CHATBRIDGE = function(msg)
         CB.ToggleSettings()
     elseif msg == "on" or msg == "off" then
         ChatBridgeDB.enabled = (msg == "on")
+        if CB.RefreshButton then CB.RefreshButton() end
         print(PREFIX .. L("翻译桥: ") .. onOff(ChatBridgeDB.enabled))
     elseif msg == "debug" then
         ChatBridgeDB.debug = not ChatBridgeDB.debug

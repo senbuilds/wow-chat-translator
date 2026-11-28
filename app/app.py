@@ -1961,7 +1961,7 @@ def overlay_selfcheck(ov):
     note(placed(ov.card_cover) and [int(info[k]) for k in ("x", "y", "width", "height")] == [16 - pad, 77 - pad, 380, 59],
          "刚连上、还没人说话：等待卡盖在插件那张卡的位置上")
     note(placed(ov.log) and not placed(ov.usage_view) and ov.root.state() != "withdrawn", "翻译页显示的是聊天记录")
-    ov._handle(("hello", "2.12", "Tester"))
+    ov._handle(("hello", "2.14", "Tester"))
     settle(card_rect)
     note(placed(ov.card_cover) and "已连上游戏" in text(), "「已连上游戏」这类程序自己的提示不算聊天：等待卡还盖着")
     ov._handle(("chat", "S", "Tester", "hello there", None, None, ""))
@@ -2002,6 +2002,10 @@ def overlay_selfcheck(ov):
     note(ov.root.state() != "withdrawn" and not placed(ov.card_cover) and placed(ov.log), "翻译页重新打开：显示出来，没有卡")
     settle("0")
     note(ov.root.state() == "withdrawn", "游戏里关掉翻译页：整个窗口藏起来")
+    before = ov.stats["chat"]
+    ov._handle(("chat", "H", "\u2192Friend", "omw, 2 min", None, None, ""))
+    note("[密语] \u2192Friend: omw, 2 min" in text() and ov.stats["chat"] == before,
+         "自己发出去的密语显示成「→收信人: 原话」，不算收到的聊天")
     for i in range(450):
         ov._append([("line %d" % i, "note")])
     note(int(ov.log.index("end-1c").split(".")[0]) <= 400, "聊天记录最多留 400 行")

@@ -3,6 +3,15 @@
 程序安装包在官网下载：<https://wow.husen.ca>（启动器里点「检查更新」可以直接升级）。游戏插件也在 [CurseForge](https://www.curseforge.com/wow/addons/chatbridge-translator)。
 日期按 UTC。
 
+## 1.4.7 / 插件 2.14（2026-11-28）
+- 翻译页现在也显示你自己发出去的密语（「→对方: 你说的话」），一场密语对话不再只看得到对方那一半。自己的话不翻译、不扣额度。
+- 用 `/cb off` 关掉翻译、或者一个频道都没勾选时，「翻译」按钮会变成暗红色并写着「已关闭」/「未选频道」，展开翻译页时也会提示怎么打开。以前这时一切看起来正常，只是没有译文。
+- 把「翻译」按钮拖到屏幕左边或底边时，翻译页会自动往右挪 / 改到按钮上方，不再有一部分跑到屏幕外。
+- 修正：翻译页创建到一半出错时，这次登录就一直没有「翻译」按钮；现在下次过加载画面会重建。
+- 修正：带物品链接的消息偶尔会排到后来的消息后面。
+- 插件更新后要在游戏里输入 /reload（或重新登录）才生效。
+- Your own outgoing whispers now appear on the translation page; the button shows when translation is turned off or no channel is selected; the page can no longer end up off-screen; message order is kept while an item name is loading.
+
 ## 1.4.6 / 插件 2.13（2026-11-28）
 - 修正：翻译页里已经有译文了，中间那张「翻译程序已连上，等待聊天…」的提示卡有时还盖在上面。
 - 修正：还没人说话时点「用量」，提示卡会盖在用量数字上。
