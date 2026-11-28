@@ -3,6 +3,16 @@
 程序安装包在官网下载：<https://wow.husen.ca>（启动器里点「检查更新」可以直接升级）。游戏插件也在 [CurseForge](https://www.curseforge.com/wow/addons/chatbridge-translator)。
 日期按 UTC。
 
+## 1.4.6 / 插件 2.13（2026-11-28）
+- 修正：翻译页里已经有译文了，中间那张「翻译程序已连上，等待聊天…」的提示卡有时还盖在上面。
+- 修正：还没人说话时点「用量」，提示卡会盖在用量数字上。
+- 修正：先开游戏、后开翻译程序时，要等到有人说话才显示翻译页；重载界面后「用量」按钮要点两次。现在插件每 20 秒和程序对一次状态，对不上最多 20 秒自己恢复。
+- 修正：按 Ctrl+T 的话太长时，以前会悄悄截掉后半句并清空输入框；现在会提示分成两句，原文留着。
+- 修正：拖动翻译页时界面被隐藏（Alt+Z、过场动画），翻译页可能直到重载都不再显示。
+- 每次过加载画面（进副本、换大陆）不再重复打印「已加载」那句提示。
+- 插件更新后要在游戏里输入 /reload（或重新登录）才生效。
+- Fix: the "waiting for chat" card could stay on top of translated messages or the usage page; the addon now re-syncs its state with the desktop app every 20 s; over-long Ctrl+T text is no longer silently cut.
+
 ## 1.4.5（2026-11-28）
 - 修正：1.4.3 和 1.4.4 里，启动器底部的「找回余额」「自带模型」「检查更新」「繁體中文」点了没反应（只有「反馈问题」能点）。顶部「有新版本」横幅上的「立即更新」一直能用，可以用它升级到这一版。
 - 自带模型：逐家对照官方文档更新了服务商预设。DeepSeek 改用 `deepseek-flash`（`deepseek-chat` 已于 2026-07 停用）、OpenAI 改用 `gpt-6-luna`、Gemini 改用 `gemini-3.5-flash-lite`（`gemini-2.5-flash` 2026-12-01 停用）、智谱改用免费的 `glm-4.7-flash`；以前按预设保存的旧模型名会自动换成现在的，不用自己改。

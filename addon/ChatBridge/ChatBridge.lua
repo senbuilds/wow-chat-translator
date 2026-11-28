@@ -10,7 +10,7 @@
 ChatBridge = {}
 local CB = ChatBridge
 
-CB.VERSION = "2.12"
+CB.VERSION = "2.13"
 CB.COLS, CB.ROWS, CB.CELL, CB.HEADER = 64, 8, 4, 8
 CB.MAX_PAYLOAD = math.floor((CB.COLS * CB.ROWS - CB.HEADER) * 6 / 8) - 5
 CB.HOLD = 0.25          -- 每条消息的色块显示秒数
@@ -405,13 +405,14 @@ local function onChat(event, text, sender, guid, bnSenderID)
         name = name .. "\031" .. hex
     end
     CB.Enqueue(code .. "\t" .. name .. "\t" .. clean)
-    if isMe then return end           -- 自己的话不算「有新消息」：不点亮按钮上的未读数
-    if CB.NoteIncoming then CB.NoteIncoming() end
-    ChatBridgeDB.lastChatAt = time and time() or nil
+    -- 翻译页里有话了（自己说的也算，电脑程序会显示出来）：中间那张等待卡收起来
     if not CB.sawChat then
         CB.sawChat = true
         if CB.UpdateCard then CB.UpdateCard() end
     end
+    if isMe then return end           -- 自己的话不算「有新消息」：不点亮按钮上的未读数
+    if CB.NoteIncoming then CB.NoteIncoming() end
+    ChatBridgeDB.lastChatAt = time and time() or nil
 end
 
 CB.OnChat = onChat
@@ -463,6 +464,11 @@ function CB.SendOutgoing(editBox)
     text = text:gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|cn[^:]*:", ""):gsub("|r", "")
     if top > base then
         CB.outLinks, CB.outLinkTop, CB.outLinksAt = links, top, GetTime()
+    end
+    if #text + 3 > CB.MAX_PAYLOAD then
+        -- 太长了一次发不过去（以前是悄悄截掉后半句、还把你打的字清空）：留着原文，让你分成两句
+        print(PREFIX .. L("这句太长了，一次翻不完：请分成两句，各按一次 Ctrl+T。"))
+        return
     end
     CB.Enqueue("Q\t\t" .. text)
     editBox:SetText("")
@@ -824,8 +830,8 @@ local function buildPage()
     end)
     grip:SetScript("OnMouseUp", function()
         panel:StopMovingOrSizing()
-        savePanel()
-        dragging = false
+        dragging = false                     -- 先清标记：下面存位置万一出错，翻译页也不会从此不显示
+        pcall(savePanel)
         sendRect(true)
     end)
     grip:SetScript("OnEnter", function(self)
@@ -836,6 +842,8 @@ local function buildPage()
     end)
     grip:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
 
+    -- 拖到一半界面被藏起来（Alt+Z、过场动画、传送）就收不到「松开」：藏起来时顺手把拖动标记清掉
+    panel:HookScript("OnHide", function() dragging = false end)
     panel:Hide()
 
     pageButton = CreateFrame("Button", "ChatBridgePageButton", UIParent)
@@ -851,8 +859,8 @@ local function buildPage()
     end)
     pageButton:SetScript("OnDragStop", function(self)
         self:StopMovingOrSizing()
-        saveBox(self, "buttonBox", false)
         dragging = false
+        pcall(saveBox, self, "buttonBox", false)
         sendRect(true)
     end)
     pageButton.bg = pageButton:CreateTexture(nil, "BACKGROUND")
@@ -883,6 +891,11 @@ end
 -- 加载画面会挡住色块，那期间发的东西小程序收不到。所以每次加载画面结束后
 -- 隔 1 秒和 4 秒各补发一次「我在线」和翻译页位置。
 local announceIn = {}
+-- 翻译页位置、是不是在用量页，平时只在变了的时候发一次。电脑程序要是那一刻没读到（被挡住、还没启动、
+-- 你重载了界面），两边就对不上：译文画在旧位置、等待卡不收、「用量」要点两次。所以每 20 秒重发一次，
+-- 对不上最多 20 秒自己就好。
+CB.BEAT_EVERY = 20
+local beatTimer = 0
 
 function CB.Announce()
     announceIn = { 1.0, 4.0 }
@@ -900,6 +913,12 @@ local function pageTick(elapsed)
         end
     end
     if not panel then return end
+    beatTimer = beatTimer + elapsed
+    if beatTimer >= CB.BEAT_EVERY then
+        beatTimer = 0
+        pcall(sendRect, true)
+        CB.Enqueue("U\t" .. (usageMode and "1" or "0") .. "\t")
+    end
     rectTimer = rectTimer + elapsed
     if rectTimer < 0.3 then return end
     rectTimer = 0
@@ -1054,7 +1073,10 @@ events:SetScript("OnEvent", function(_, event, ...)
         CB.UpdateCard(true)
         sendRect(true)
         CB.Announce()
-        print(PREFIX .. L("已加载。点「翻译」看译文（按钮和翻译页都能拖）；打中文后按 Ctrl+T 翻成英文。/cb 看更多。"))
+        if not CB.saidLoaded then            -- 每次过加载画面（进副本、换大陆）都会到这里：这句只在登录 / 重载后说一次
+            CB.saidLoaded = true
+            print(PREFIX .. L("已加载。点「翻译」看译文（按钮和翻译页都能拖）；打中文后按 Ctrl+T 翻成英文。/cb 看更多。"))
+        end
         if not ChatBridgeDB.welcomed then        -- 第一次装：说清楚还要一个电脑程序（CurseForge 上只有插件）
             ChatBridgeDB.welcomed = true
             print(PREFIX .. L("这个插件要配合电脑上的免费翻译程序使用（Windows）。还没装的话去 wow.husen.ca 下载，打开后点「启动」。"))

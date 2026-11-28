@@ -131,6 +131,7 @@ def main():
     with open(os.path.join(ROOT, "addon", "ChatBridge", "ChatBridge.lua"), "rb") as f:
         lua.execute(f.read())
     fire, tick = lua.eval("fire"), lua.eval("tick")
+    lua.execute(b"ChatBridge.BEAT_EVERY = 1e9")      # 心跳（每 20 秒重发位置）先关掉，下面各段按帧数核对；最后单独测它
 
     fire(b"ADDON_LOADED", b"ChatBridge")
     fire(b"PLAYER_ENTERING_WORLD")
@@ -407,8 +408,8 @@ def main():
 
     # 版本号：插件和 toc 一致
     with open(os.path.join(ROOT, "addon", "ChatBridge", "ChatBridge.toc"), encoding="utf-8") as f:
-        assert "## Version: 2.12\n" in f.read()
-    assert lua.eval("ChatBridge.VERSION") == b"2.12"
+        assert "## Version: 2.13\n" in f.read()
+    assert lua.eval("ChatBridge.VERSION") == b"2.13"
 
     # 1) 发话时的链接占位符：新引擎的 |cnIQ4: 颜色写法和老的 |cff…… 都认，编号按出现顺序
     newstyle = "|cnIQ4:|Hitem:19019::::::::70:::::|h[雷霆之怒]|h|r"
@@ -645,7 +646,7 @@ def main():
     lua.eval("ChatBridge.Announce")()
     before = len(seen)
     pump(5.0)
-    assert out(before) == ["@\t2.12\tSenhu"] * 2, out(before)      # 位置发不了，「我在线」照发
+    assert out(before) == ["@\t2.13\tSenhu"] * 2, out(before)      # 位置发不了，「我在线」照发
     lua.execute(b"ChatBridge.PageRect = realPageRect; "
                 b"for _, f in ipairs(frames) do if f.name == 'ChatBridgePanel' then f.l = 210 end end")
     pump(1.0)
@@ -671,6 +672,40 @@ def main():
         finally:
             i18n._mode = mode
         assert "language: 'zh-tw'" in hant and "zh-cn" not in hant, hant
+
+    # 12) 2.13：心跳、自己说话也收等待卡、太长的话不截断、「已加载」只说一次
+    def printed_count(needle):
+        return sum(needle.encode() in bytes(p) for p in lua.eval("printed").values())
+    if lua.eval("ChatBridge.PageRect()") == b"0":
+        toggle()
+    pump(1.0)
+    lua.execute(b"ChatBridge.BEAT_EVERY = 20")
+    before = len(seen)
+    pump(45.0)                                         # 什么都没变，45 秒里也要重发两轮位置和「是不是用量页」
+    beat = [p for _, p in seen[before:]]
+    rounds = beat.count(b"U\t0\t")           # 计时器之前就在走，45 秒里是 2 或 3 轮
+    assert rounds in (2, 3) and sum(p.startswith(b"W\t1,") for p in beat) == rounds and len(beat) == 2 * rounds, beat
+    lua.execute(b"ChatBridge.BEAT_EVERY = 1e9")
+    # 自己先说话：等待卡也收起来（电脑程序会把这句显示在翻译页里，卡不能盖在上面）
+    lua.execute(b"ChatBridge.sawChat = false; ChatBridgeDB.lastChatAt = nil; ChatBridge.UpdateCard()")
+    assert lua.eval("ChatBridge.CardWanted()") is True
+    say(b"my first line", b"Senhu-Ethereum", b"Player-1-ME")
+    pump(1.0)
+    assert lua.eval("ChatBridge.CardWanted()") is False, "自己说了话，等待卡还在"
+    assert lua.eval("ChatBridgeDB.lastChatAt") is None, "自己的话不该记成「上次收到聊天」"
+    # 太长的话：不发、不清空输入框、说一声
+    long_text = ("很长的一句话" * 30).encode()
+    before, said = len(seen), printed_count("这句太长了")
+    lua.eval("typebox")(long_text + b";;")
+    pump(1.0)
+    assert not any(p.startswith(b"Q\t") for _, p in seen[before:]), "太长的话不该被截断后发出去"
+    assert lua.eval("boxtext()") != b"" and printed_count("这句太长了") == said + 1
+    lua.eval("typebox")(b"")
+    # 过加载画面（进副本）不再重复说「已加载」
+    said = printed_count("已加载。点")
+    fire(b"PLAYER_ENTERING_WORLD")
+    fire(b"PLAYER_ENTERING_WORLD")
+    assert said == 1 and printed_count("已加载。点") == 1, (said, printed_count("已加载。点"))
 
     print("addon tests passed:", len(seen), "frames decoded")
 

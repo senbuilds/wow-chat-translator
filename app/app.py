@@ -911,6 +911,16 @@ class Relay:
 BACKLOG_MAX, BACKLOG_SECONDS = 12, 8.0
 
 
+CARD_QUIET = 1790          # 秒。插件的规矩：收到别人的聊天后 30 分钟（1800 秒）内不显示等待卡
+
+
+def card_wanted(other_chat_at, now):
+    """插件说等待卡在，程序要不要跟着盖上自己的那张。程序自己按插件同一条规矩再判断一次：刚显示过别人说的话
+    就不盖。只听插件的话，「把卡收起来」那条位置消息一漏读，卡就一直盖在译文上（2026-11-28 Sen 截图）。
+    开场那句、「已连上游戏」这些程序自己的提示不算聊天：那时插件的卡还在，不盖的话会透出「翻译程序没开？」。"""
+    return other_chat_at is None or now - other_chat_at >= CARD_QUIET
+
+
 def backlog_skip(waiting, waited):
     """waiting：算上这一条，还有几条在等翻；waited：这一条等了几秒。返回 True = 不翻了。"""
     return waiting > BACKLOG_MAX or waited > BACKLOG_SECONDS
@@ -1000,6 +1010,7 @@ def press_ctrl_v():
 # ---------------------------------------------------------------------------
 
 BG, BG_BAR = "#0f1115", "#1e2128"
+BG_SOLID = "#0f1116"            # 和 BG 只差一点，但不是窗口的透明色：要把游戏里的东西整个盖住时用
 GAME_BAR = "#1a1f29"            # 游戏里翻译页底条的颜色（插件里 0.10, 0.12, 0.16），遮提示用
 FG, FG_DIM, ACCENT = "#e8e8ea", "#8a8f99", "#66ccff"
 GWL_EXSTYLE, WS_EX_TRANSPARENT, WS_EX_NOACTIVATE = -20, 0x20, 0x08000000
@@ -1017,6 +1028,7 @@ class Overlay:
         self.recent = RecentChat()       # 队伍类频道刚才的几句，翻下一句时当前文
         self.frames = queue.Queue()      # 抓屏线程 -> 分发线程（分发线程不做慢事，这里不会积压）
         self.chats = queue.Queue()       # 分发线程 -> 翻译线程：收到的聊天，按到达顺序
+        self.other_chat_at = None        # 上一次显示别人说的话是什么时候（等待卡要不要盖看它，见 card_wanted）
         self.chat_waiting = 0            # chats 里还有几条是要翻的（积压保护看这个数）
         self.chat_lock = threading.Lock()
         self.q_seq = 0                   # Ctrl+T 的序号：只有最新一次的译文才复制 / 粘贴。只有分发线程改它
@@ -1189,12 +1201,20 @@ class Overlay:
                 card = None
                 if len(self.dock) >= 11 and self.dock[9] > 0 and self.dock[10] > 0:
                     card = (self.dock[7] - pad, self.dock[8] - pad, self.dock[9], self.dock[10])
-                want = "%dx%d+%d+%d|%s" % (width, height, origin[0] + x + pad, origin[1] + y + pad, card)
+                if card and not card_wanted(self.other_chat_at, time.monotonic()):
+                    card = None
+                # 用量页：等待卡不能盖在用量数字上。但插件自己那张「翻译程序没开？」还在底下、会透出来，
+                # 所以这时把用量页的底色换成不透明的，整页盖住它。
+                solid = bool(card) and self.usage_on
+                if self.usage_on:
+                    card = None
+                want = "%dx%d+%d+%d|%s|%s" % (width, height, origin[0] + x + pad, origin[1] + y + pad, card, solid)
                 layout = (width, content, cover, card)
             if want != self.placed:
                 self.placed = want
                 if want:
                     view = self.usage_view if self.usage_on else self.log
+                    self.usage_view.configure(bg=BG_SOLID if solid else BG)
                     view.place(x=0, y=0, width=layout[0], height=layout[1])
                     if layout[2]:
                         cx, cy, cw, ch = layout[2]
@@ -1391,7 +1411,7 @@ class Overlay:
             self.log.insert("end", text, tag)
         lines = int(self.log.index("end-1c").split(".")[0])
         if lines > 400:
-            self.log.delete("1.0", "%d.0" % (lines - 400))
+            self.log.delete("1.0", "%d.0" % (lines - 400 + 1))    # 删到第 n 行行首 = 删掉前 n-1 行
         self.log.configure(state="disabled")
         if at_bottom:
             self.log.see("end")
@@ -1399,12 +1419,15 @@ class Overlay:
     def _on_dock(self, spec):
         """插件发来翻译页的位置："1,左,上,宽,高" 或 "0"（没显示）。"""
         nums = [int(n) for n in spec.split(",") if n.strip().lstrip("-").isdigit()]
+        before = list(self.dock) if self.dock else None
         if len(nums) in (5, 7, 11) and nums[0] == 1 and nums[3] > 0 and nums[4] > 0:
             self.dock = [True] + nums[1:]       # 新插件多带：底条顶边位置、底条高度；再多 4 个是中间提示卡
         elif self.dock:
             self.dock = [False] + list(self.dock[1:])
         else:
             self.dock = [False, 0, 0, 0, 0]
+        if self.dock == before and self.docked:
+            return          # 没变：插件每 20 秒会重发一次位置（心跳），不能每次都重摆、把你往上翻的记录拉回底部
         self.cfg["dock_rect"] = self.dock
         self._remember_geometry()
         if self.cfg.get("dock", True):
@@ -1451,6 +1474,7 @@ class Overlay:
                     pieces.append((chat_glyph(text) + "\n", (RAW,)))
                 self._append(pieces)
                 return
+            self.other_chat_at = time.monotonic()
             st = self.stats
             st["chat"] += 1
             st["last_chat"] = int(time.time())
@@ -1908,6 +1932,107 @@ def already_running(wait=2.0):
         return False
 
 
+def overlay_selfcheck(ov):
+    """翻译页自检的剧本：把翻译页走一遍它会遇到的各种状态，每一步检查屏幕上摆的是什么。返回 [(过没过, 说明), …]。
+    要在界面线程里调；配置要是调试模式（capture_origin 指到屏幕外），不碰真游戏。源码（tests/card_check.py）和
+    打包好的程序（--overlay + WOWTR_SELFTEST，见 tests/frozen_selftest.py）跑的是同一份。"""
+    out = []
+    card_rect = "1,10,20,400,200,200,18,16,77,380,59"        # 插件：翻译页开着，中间有等待卡
+    no_card = "1,10,20,400,200,200,18"
+
+    def note(ok, what):
+        out.append((bool(ok), what))
+
+    def settle(spec=None):
+        if spec is not None:
+            ov._handle(("dock", spec))
+        ov._place_step()
+        ov.root.update()
+
+    def placed(w):
+        return w.winfo_manager() == "place"
+
+    def text():
+        return ov.log.get("1.0", "end-1c")
+
+    settle(card_rect)
+    info = ov.card_cover.place_info() if placed(ov.card_cover) else {}
+    pad = int(ov.cfg.get("dock_inset", 2))
+    note(placed(ov.card_cover) and [int(info[k]) for k in ("x", "y", "width", "height")] == [16 - pad, 77 - pad, 380, 59],
+         "刚连上、还没人说话：等待卡盖在插件那张卡的位置上")
+    note(placed(ov.log) and not placed(ov.usage_view) and ov.root.state() != "withdrawn", "翻译页显示的是聊天记录")
+    ov._handle(("hello", "2.12", "Tester"))
+    settle(card_rect)
+    note(placed(ov.card_cover) and "已连上游戏" in text(), "「已连上游戏」这类程序自己的提示不算聊天：等待卡还盖着")
+    ov._handle(("chat", "S", "Tester", "hello there", None, None, ""))
+    settle(card_rect)
+    note(placed(ov.card_cover) and "hello there" in text(), "自己说的话照样显示，等待卡跟着插件还盖着")
+    ov._handle(("chat", "Y", "Celestreff7d0a", "free enchant", "免费附魔", None, None))
+    settle()
+    note(not placed(ov.card_cover), "别人的话一显示，等待卡就收掉（哪怕插件「收卡」的消息漏读了）")
+    note("免费附魔" in text() and "free enchant" in text() and "" not in text(), "译文和原话都在，名字里的颜色记号不显示")
+    settle(card_rect)
+    note(not placed(ov.card_cover), "插件再发一遍带卡的位置：也不盖")
+    ov._handle(("usage_mode", True))
+    settle(card_rect)
+    note(placed(ov.usage_view) and not placed(ov.log) and not placed(ov.card_cover), "点「用量」：换成用量页，等待卡不盖在上面")
+    ov.other_chat_at = None
+    settle(card_rect)
+    note(not placed(ov.card_cover) and ov.usage_view.cget("bg") == BG_SOLID, "没人说过话时点「用量」：等待卡也不盖，用量页不透明、遮住插件的卡")
+    ov._handle(("scroll", 1))
+    ov._handle(("usage_mode", False))
+    settle(card_rect)
+    note(placed(ov.log) and not placed(ov.usage_view) and placed(ov.card_cover), "点「返回」：回到聊天记录")
+    ov.other_chat_at = time.monotonic() - CARD_QUIET - 5
+    settle(card_rect)
+    note(placed(ov.card_cover), "半小时没人说话（插件那边会重新显示卡）：重新跟着插件")
+    ov.other_chat_at = time.monotonic()
+    ov._handle(("chat", "P", "Bob", "lf1m tank", None, "连不上翻译服务", None))
+    note("lf1m tank" in text() and "没翻出来：连不上翻译服务" in text(), "没翻出来：显示原文和原因")
+    ov._handle(("chat", "P", "Bob", "inv pls", None, NO_BALANCE, None))
+    ov._handle(("chat", "P", "Bob", "inv me", None, NO_BALANCE, None))
+    note(text().count("额度用完了") == 1, "额度用完只提醒一次")
+    ov._handle(("secret", "I"))
+    note("不让插件读取内容" in text(), "副本限制期间读不到的消息有提示")
+    ov._handle(("chat", "?", "", "", None, None, None))
+    ov._handle(("dock", "garbage,,x"))
+    settle()
+    note(ov.root.state() == "withdrawn", "位置消息是坏的：当成翻译页没开，藏起来，不报错")
+    settle(no_card)
+    note(ov.root.state() != "withdrawn" and not placed(ov.card_cover) and placed(ov.log), "翻译页重新打开：显示出来，没有卡")
+    settle("0")
+    note(ov.root.state() == "withdrawn", "游戏里关掉翻译页：整个窗口藏起来")
+    for i in range(450):
+        ov._append([("line %d" % i, "note")])
+    note(int(ov.log.index("end-1c").split(".")[0]) <= 400, "聊天记录最多留 400 行")
+    return out
+
+
+def selftest(cfg, out_path):
+    """打包版自检（只在设了 WOWTR_SELFTEST 时）：跑 overlay_selfcheck，结果写成 JSON 后退出。"""
+    import version
+    result = {"version": version.VERSION, "ok": False, "checks": [], "errors": []}
+    global log_error
+    log_error = lambda where: result["errors"].append("[%s] %s" % (where, traceback.format_exc()[-600:]))  # noqa: E731
+    ov = Overlay(cfg)
+    ov.root.report_callback_exception = lambda *a: result["errors"].append("".join(traceback.format_exception(*a))[-600:])
+
+    def run():
+        try:
+            result["checks"] = [list(c) for c in overlay_selfcheck(ov)]
+        except Exception:
+            result["errors"].append(traceback.format_exc()[-800:])
+        result["ok"] = bool(result["checks"]) and all(c[0] for c in result["checks"]) and not result["errors"]
+        try:
+            with open(out_path, "w", encoding="utf-8") as f:
+                json.dump(result, f, ensure_ascii=False, indent=1)
+        finally:
+            os._exit(0 if result["ok"] else 1)
+
+    ov.root.after(1200, run)
+    ov.run()
+
+
 def main():
     try:
         ctypes.windll.shcore.SetProcessDpiAwareness(2)
@@ -1916,6 +2041,10 @@ def main():
     cfg = load_config()
     if not os.path.exists(CONFIG_PATH):
         save_config(cfg)
+    if os.environ.get("WOWTR_SELFTEST") and cfg.get("capture_origin"):
+        i18n.set_mode("hans")
+        i18n.install_tk_hook()
+        return selftest(cfg, os.environ["WOWTR_SELFTEST"])
     if not cfg.get("capture_origin") and already_running():     # 调试模式（读固定位置、没有真游戏）不限，方便和正式的并排跑
         return
     i18n.set_mode(cfg.get("lang", "auto"))         # 繁体模式：程序自己的界面文字在 Tk 这一层转成繁体；聊天内容不转（见 RAW）
