@@ -26,6 +26,7 @@ import urllib.request
 from tkinter import filedialog
 
 import app
+import diaglog
 import i18n
 import version
 
@@ -38,10 +39,13 @@ UPDATE_MAX_BYTES = 200 * 1024 * 1024          # 安装包大小上限：现在�
 # 启动器只负责写 lang、own_model、device_id / previous_device_ids（「找回余额」里换编号）。
 # device_id 两边都会写，所以启动器保存前要先看一眼盘上的，见 Launcher.sync_cfg。
 OVERLAY_CFG_KEYS = ("device_id", "dock_rect", "geometry")
-WINDOW_TITLE = "ChatBridge " + APP_NAME      # 主窗口标题；第二次打开程序时靠它找到已经开着的那个窗口
+VERSION_TEXT = "v%s" % APP_VERSION + (" " + app.buildcfg.LABEL if getattr(app.buildcfg, "LABEL", "") else "")
+BRAND = "RuneLingo"
+WINDOW_TITLE = BRAND + " " + APP_NAME      # 主窗口标题；第二次打开程序时靠它找到已经开着的那个窗口
 INSTANCE_MUTEX = "Local\\WoWChatTranslatorLauncher"
 ADDON = "ChatBridge"
 FONT = "Microsoft YaHei UI"
+DIAG_UPLOAD_BYTES = 40_000          # 反馈时最多带这么多排障记录（最近的）
 
 DEVICE_RE = re.compile(r"^d_[0-9a-f]{32}$")
 PROMO_RE = re.compile(r"^(?!WOW-)[A-Z]{2,8}-[A-Z2-9]{5}$")    # 推广码，例如 ZAC-7KQ2M（兑换码都是 WOW- 开头）
@@ -123,6 +127,7 @@ def save_settings(settings):
 
 def log_error(what):
     """把刚接住的异常写到 stderr。打包版没有控制台（stderr 可能是 None），写不了就算了，不能因为记日志再出错。"""
+    diaglog.error(what)
     try:
         sys.stderr.write("%s\n%s\n" % (what, traceback.format_exc()))
     except Exception:
@@ -138,7 +143,7 @@ def url_allowed(url, endpoint):
     # 反斜杠：浏览器把它当 /，而下面的主机名解析不会，「https://别的主机\@你的主机/」会两边看法不一致，直接不收
     if any(ord(c) <= 32 or c == "\\" for c in url):
         return False
-    if url.startswith(app.PUBLIC_ENDPOINT.rstrip("/") + "/"):
+    if url.startswith(app.PUBLIC_ENDPOINT.rstrip("/") + "/") or url.startswith("https://runelingo.com/"):
         return True
     try:
         mine, theirs = urllib.parse.urlsplit(str(endpoint or "")), urllib.parse.urlsplit(url)
@@ -262,6 +267,9 @@ def fetch_latest():
             info = json.loads(r.read(65536).decode("utf-8"))
     except Exception:
         return None, "连不上更新服务器"
+    old_base = app.OLD_PUBLIC_ENDPOINT + "/download/"
+    if isinstance(info, dict) and str(info.get("url", "")).startswith(old_base):    # 1.x 也读这份，地址写的是旧域名
+        info["url"] = UPDATE_BASE + str(info["url"])[len(old_base):]
     ok = (isinstance(info, dict) and re.fullmatch(r"\d+(\.\d+){1,3}", str(info.get("version", "")))
           and str(info.get("url", "")).startswith(UPDATE_BASE) and ".." not in str(info.get("url", ""))
           and re.fullmatch(r"[0-9a-f]{64}", str(info.get("sha256", ""))))
@@ -339,7 +347,8 @@ class WowButton(tk.Canvas):
         k = _scale_of(parent)
         self.font = tkfont.Font(family=FONT, size=10, weight="bold")
         self.colors = (BTN, BTN_HOVER, BTN_DOWN, WHITE, BTN) if primary else (SEC, SEC_HOVER, SEC_DOWN, TEXT, EDGE)
-        w = max(self.font.measure("0") * width + int(16 * k), self.font.measure(text) + int(28 * k))
+        # 按显示出来的文字量宽度：别的语言的按钮字比中文长（「启动」→ Запустить）
+        w = max(self.font.measure("0") * width + int(16 * k), self.font.measure(i18n.tr(text)) + int(28 * k))
         super().__init__(parent, width=w, height=int(height * k), bg=parent.cget("bg"), highlightthickness=0, bd=0,
                          cursor="hand2")
         self.k, self.text, self.command, self.enabled, self.state = k, text, command, True, 0
@@ -479,11 +488,58 @@ def icon_name():
     return name if os.path.exists(resource("assets", name)) else "icon.ico"
 
 
+SITE = "https://runelingo.com"
+
+
+def site_url(path="/"):
+    """官网上界面语言对应的那一页：简体 /、繁体 /hant/、其他语言 /<语言>/。"""
+    ui = i18n.ui()
+    prefix = ("/hant" if i18n.mode() == "hant" else "") if ui == "zh" else "/" + ui
+    return SITE + prefix + path
+
+
 def hant_url(url):
     """服务器给的领取 / 验证链接：繁体模式下换成官网繁体版的同一页。"""
-    if i18n.mode() == "hant" and url.startswith("https://wow.husen.ca/") and not url.startswith("https://wow.husen.ca/hant/"):
-        return "https://wow.husen.ca/hant/" + url[len("https://wow.husen.ca/"):]
+    for base in ("https://runelingo.com/", "https://wow.husen.ca/"):
+        if i18n.mode() == "hant" and url.startswith(base) and not url.startswith(base + "hant/"):
+            return base + "hant/" + url[len(base):]
     return url
+
+
+def running_flavor(game_exe):
+    """正在运行的游戏程序在哪个安装目录、是哪个版本：(…\\World of Warcraft, "_forever_")。认不出就是 (None, None)。"""
+    folder = os.path.dirname(game_exe or "")
+    name = os.path.basename(folder)
+    if name.startswith("_") and name.endswith("_") and len(name) > 2:
+        return os.path.dirname(folder), name
+    return None, None
+
+
+def link_diagnosis(st, game_dir, flavor, installed_at, off_chars):
+    """找到了游戏窗口、但没收到插件信号时，最可能的原因。按把握从大到小判断，返回 (代号, 给用户看的一句话)。
+    st：翻译进程写的状态（app.Overlay._write_status）；installed_at：插件装进游戏的时间；off_chars：把插件关掉的角色。
+    代号：min 游戏最小化 / flavor 开的不是装了插件的那个游戏 / restart 游戏比插件先开 / disabled 角色没启用 /
+    covered 色块被挡或颜色被改 / black 抓到黑屏 / enter 其余情况（多半还没进入游戏世界）。"""
+    if st.get("minimized"):
+        return "min", "游戏窗口最小化了，这时读不到插件的信号。切回游戏就会接上。"
+    run_dir, run_flavor = running_flavor(st.get("game_exe"))
+    if run_flavor and game_dir and (os.path.normcase(os.path.normpath(run_dir)) != os.path.normcase(os.path.normpath(game_dir))
+                                    or run_flavor.lower() != (flavor or "").lower()):
+        return "flavor", ("正在运行的游戏是「%s」，插件装在了另一个版本或另一个目录。点下面的按钮，把插件装到正在运行的游戏里。"
+                          % i18n.t(FLAVOR_NAMES.get(run_flavor, run_flavor)).replace(" ", "\u00a0"))
+    started = st.get("game_started")
+    if installed_at and started and installed_at > started + 5:
+        return "restart", "游戏是在安装插件之前打开的，插件还没有加载。请完全退出游戏，再重新打开。"
+    if off_chars:
+        return "disabled", ("角色 %s 没有启用插件：在角色选择界面点左下角的「插件」，勾选 RuneLingo，再进入游戏。"
+                            % ("、" if i18n.ui() == "zh" else ", ").join(off_chars[:3]))
+    hint, lasted = st.get("hint"), st.get("hint_for") or 0
+    if (st.get("partial") or 0) >= 2:                  # 色块的识别标记出现过两次以上，但内容一直读不出来
+        return "covered", ("插件的信号被挡住了：请移开盖在游戏窗口左上角的东西（其他窗口、帧数显示、录屏工具），"
+                           "并关闭画面滤镜和 HDR。")
+    if hint == "black" and lasted >= 5:
+        return "black", "读到的游戏画面是黑的。如果已经进入游戏世界，请在游戏的图形设置里把显示模式改成「窗口化（全屏）」。"
+    return "enter", "选好角色、进入游戏世界后，几秒内就会接上。已经在游戏世界里的话，请在角色选择界面的「插件」里确认 RuneLingo 已勾选。"
 
 
 class Launcher:
@@ -492,9 +548,11 @@ class Launcher:
         if not os.path.exists(app.CONFIG_PATH):
             app.save_config(self.cfg)
         i18n.set_mode(self.cfg.get("lang", "auto"))      # 简体 / 繁体：界面文字在 Tk 这一层统一转换
+        i18n.set_ui(app.chat_langs(self.cfg)[0])         # 界面语言 = 用户选的「我的语言」
         i18n.install_tk_hook()
         self.settings = load_settings()
         self.relay = app.Relay(self.cfg)
+        diaglog.init(app.DIAG_PATH, "L")
         self.proc = None
         self.events = queue.Queue()
         self.service_ok = None
@@ -504,7 +562,7 @@ class Launcher:
         root = self.root = tk.Tk()
         if SELFTEST:
             root.attributes("-alpha", 0.0)       # 打包版自检：窗口全程透明，不打扰正在用电脑的人
-        root.title(WINDOW_TITLE)
+        root.title(WINDOW_TITLE if i18n.ui() == "zh" else BRAND)
         dark_titlebar(root)
         root.configure(bg=BG)
         root.resizable(False, False)
@@ -526,12 +584,14 @@ class Launcher:
         hero.create_image(0, 0, image=self.hero_img, anchor="nw")
         hero.create_image(P, int(22 * k), image=self.logo_img, anchor="nw")
         tx = P + self.logo_img.width() + int(12 * k)
-        hero.create_text(tx, int(18 * k), text="ChatBridge", fill=WHITE, anchor="nw", font=("Segoe UI", 21, "bold"))
+        hero.create_text(tx, int(18 * k), text=BRAND, fill=WHITE, anchor="nw", font=("Segoe UI", 21, "bold"))
         hero.create_text(tx, int(52 * k), text="魔兽聊天翻译 · Translator", fill=DIM, anchor="nw", font=(FONT, 10))
-        x, y = P, HH - int(62 * k)
-        for piece, color in (("别只会打 ", TEXT), ("ty", GOLD), (" 和 ", TEXT), ("gg", GOLD), ("。", TEXT)):
-            item = hero.create_text(x, y, text=piece, fill=color, anchor="nw", font=(FONT, 10))
-            x = hero.bbox(item)[2]
+        # 官网地址：点了用浏览器打开（按界面语言去对应的那一版）
+        site = hero.create_text(P, HH - int(62 * k), text="runelingo.com  ›", fill=GOLD, anchor="nw", font=(FONT, 10))
+        hero.tag_bind(site, "<Enter>", lambda e: (hero.itemconfigure(site, fill=WHITE, font=(FONT, 10, "underline")),
+                                                    hero.configure(cursor="hand2")))
+        hero.tag_bind(site, "<Leave>", lambda e: (hero.itemconfigure(site, fill=GOLD, font=(FONT, 10)), hero.configure(cursor="")))
+        hero.tag_bind(site, "<ButtonRelease-1>", lambda e: self.open_site())
 
         # --- 运行状态条（压在横幅下沿）---
         play = Card(hero, fill="#1f150e", outline="#4f3a2a", radius=8, pad=10)
@@ -541,11 +601,12 @@ class Launcher:
         self.run_dot.pack(side="left", padx=(int(6 * k), 0))
         self.run_label = tk.Label(row, text="未启动", bg=play.fill, fg=WHITE, font=(FONT, 12, "bold"))
         self.run_label.pack(side="left", padx=(int(6 * k), 0))
-        self.run_hint = tk.Label(row, text="", bg=play.fill, fg=DIM, font=(FONT, 9))
+        self.run_hint = tk.Label(row, text="", bg=play.fill, fg=DIM, font=(FONT, 9), justify="left", anchor="w",
+                                 wraplength=int((W - 2 * P) * (0.5 if i18n.ui() == "zh" else 0.4)))
         self.run_hint.pack(side="left", padx=(int(10 * k), 0))
         self.stop_button = WowButton(row, "停止", self.stop, width=6)
         self.start_button = WowButton(row, "启动", self.start, width=6, primary=True)
-        self.start_button.pack(side="right")
+        self.start_button.pack(side="right", before=self.run_dot)
 
         self.play, self.hero_h = play, HH
 
@@ -568,6 +629,28 @@ class Launcher:
                                             justify="left", wraplength=int(300 * k))
         tiles.pack(fill="x", pady=(int(12 * k), 0))
         self.tiles_frame = tiles
+        # 「开始使用」：一张矮卡片，放在两块卡片上面。右上角是四步的进度记号，下面只写当前这一步（原因和做法）。
+        # 四步都完成就收起；以后只有接不上游戏时才再出现（见 update_setup）。下面「余额 / 游戏」两块一直都在。
+        setup = self.setup_card = Card(body, pad=14)
+        head = tk.Frame(setup.inner, bg=CARD)
+        head.pack(fill="x")
+        tk.Label(head, text="开始使用", bg=CARD, fg=DIM, font=(FONT, 9), anchor="w").pack(side="left")
+        self.setup_marks = {}
+        for key in ("chat", "addon", "game", "credit"):          # 靠右排，所以倒着放
+            mark = tk.Label(head, text="○", bg=CARD, fg=DIM, font=(FONT, 10, "bold"), width=2)
+            mark.pack(side="right")
+            self.setup_marks[key] = mark
+        self.setup_count = tk.Label(head, text="", bg=CARD, fg=DIM, font=(FONT, 9))
+        self.setup_count.pack(side="right", padx=(0, int(6 * k)))
+        self.setup_title = tk.Label(setup.inner, text="", bg=CARD, fg=WHITE, font=(FONT, 11, "bold"), anchor="w")
+        self.setup_title.pack(fill="x", pady=(int(4 * k), 0))
+        self.setup_detail = tk.Label(setup.inner, text="", bg=CARD, fg=TEXT, font=(FONT, 9), anchor="w", justify="left",
+                                     wraplength=int(wrap - 32 * k))
+        self.setup_detail.pack(fill="x")
+        self.setup_button = WowButton(setup.inner, "安装插件", lambda: None, width=12, primary=True, height=30)
+        self.setup_titles = {"credit": "翻译额度", "game": "打开游戏", "addon": "游戏内插件", "chat": "开始翻译"}
+        self.setup_sig = None
+        self._setup_shown = False
         tiles.grid_columnconfigure(0, weight=115, uniform="tile")
         tiles.grid_columnconfigure(1, weight=100, uniform="tile")
         bal = Card(tiles, pad=16)
@@ -587,6 +670,7 @@ class Launcher:
         self.bal_buttons.pack(fill="x", side="bottom", pady=(int(12 * k), 0))
         self.trial_button = WowButton(self.bal_buttons, "领取免费 200 条", self.claim_trial, width=12, primary=True)
         self.redeem_open = WowButton(self.bal_buttons, "兑换 / 推广码", self.open_redeem, width=12, primary=True)
+        self.buy_button = WowButton(self.bal_buttons, "购买兑换码", lambda: self.open_site("/#price"), width=12, primary=True)
         self.redeem_link = tk.Label(self.bal_buttons, text="已有兑换码 / 推广码 ›", bg=CARD, fg=GOLD, font=(FONT, 9),
                                     cursor="hand2", anchor="w")
         self.redeem_link.bind("<ButtonRelease-1>", lambda e: self.open_redeem())
@@ -620,10 +704,12 @@ class Launcher:
         self.update_button = None
         items = (("找回余额", self.open_recover), ("自带模型", self.open_own_model), ("反馈问题", self.open_feedback),
                  ("检查更新", self.update_action),
-                 ("简体中文" if i18n.mode() == "hant" else "繁體中文", self.toggle_lang))
+                 ("语言", self.change_langs))
         for n, (label, cmd) in enumerate(items):
             bar.grid_columnconfigure(n * 2, weight=1, uniform="bar")
-            link = Link(bar, label, cmd, pady=int(4 * k))
+            link = Link(bar, label, cmd, pady=int(4 * k), wraplength=int(wrap / len(items)) - int(10 * k))
+            if i18n.ui() != "zh":
+                link.configure(font=(FONT, 9))
             link.grid(row=0, column=n * 2, sticky="ew")
             if n < len(items) - 1:
                 tk.Frame(bar, bg=LINE_SOFT, width=1, height=int(16 * k)).grid(row=0, column=n * 2 + 1)
@@ -637,7 +723,7 @@ class Launcher:
         foot.pack(fill="x", pady=(0, int(12 * k)))
         self.footer = tk.Label(foot, text="", bg=BG, fg=DIM, font=(FONT, 8), anchor="w")
         self.footer.pack(side="left")
-        self.update_label = tk.Label(foot, text="v%s" % APP_VERSION, bg=BG, fg=DIM, font=(FONT, 8), anchor="w",
+        self.update_label = tk.Label(foot, text=VERSION_TEXT, bg=BG, fg=DIM, font=(FONT, 8), anchor="w",
                                      justify="left", wraplength=int(200 * k))
         self.update_label.pack(side="left", padx=(int(6 * k), 0))
         self.pending_update = None
@@ -680,7 +766,17 @@ class Launcher:
         self.flavor_menu["menu"].configure(bg=SEC, fg=TEXT, activebackground=BTN, activeforeground=WHITE, font=(FONT, 9))
         self.flavor_menu.pack(side="left")
         WowButton(row, "浏览…", self.browse, width=6).pack(side="right")
+        # 2.0：翻译哪两种语言（第一次打开时选的）。要改就重新走一遍那两步
         tk.Frame(gb, bg=LINE_SOFT, height=1).pack(fill="x", pady=(int(14 * k), int(10 * k)))
+        row = tk.Frame(gb, bg=BG)
+        row.pack(fill="x")
+        mine, server = app.chat_langs(self.cfg)
+        names = dict(app.LANGUAGES)
+        tk.Label(row, text="翻译", bg=BG, fg=DIM, font=(FONT, 9), anchor="w").pack(side="left")
+        tk.Label(row, text="%s  ⇄  %s" % (names[server], names[mine]), bg=BG, fg=TEXT, font=(FONT, 10, "bold"),
+                 anchor="w").pack(side="left", padx=(int(10 * k), 0))
+        WowButton(row, "更改", self.change_langs, width=6).pack(side="right")
+        tk.Frame(gb, bg=LINE_SOFT, height=1).pack(fill="x", pady=(int(12 * k), int(10 * k)))
         row = tk.Frame(gb, bg=BG)
         row.pack(fill="x")
         self.addon_label = tk.Label(row, text="", bg=BG, fg=TEXT, font=(FONT, 9), anchor="w", justify="left",
@@ -693,12 +789,17 @@ class Launcher:
         self.set_game_dir(game, self.settings.get("flavor"))
         self.auto_update_addon()
         self.write_addon_lang()                       # 插件里的文字跟程序的简体 / 繁体一致
-        if "--autostart" in sys.argv:                 # 刚自动更新完：更新前在跑翻译，就接着跑
+        # 打开就开始翻译，不用再点「启动」（自检时不启动，免得多开一个翻译进程）
+        if self.settings.get("auto_start", True) and not SELFTEST:
             root.after(800, self.start)
         if self.settings.get("auto_check_update", True):   # 安装时可以关掉；关了就只在点「检查更新」时联网
             root.after(1500, lambda: self.check_update(manual=False))
         self.flavor.trace_add("write", lambda *a: self.flavor_changed())
         self.started = True
+        diaglog.note("launcher", ver=APP_VERSION, ui=i18n.ui(), scale=round(self.k, 2), game=bool(self.game_dir),
+                     flavor=self.flavor.get()[:20], onboarded=bool(self.settings.get("onboarded")),
+                     addon=toc_version(os.path.join(addon_dir(self.game_dir, self.flavor.get()), ADDON + ".toc")) or ""
+                     if self.game_dir and self.flavor.get() else "")
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.after(200, self.tick)
         root.after(100, self.pump)
@@ -752,6 +853,8 @@ class Launcher:
             self.root.update_idletasks()
             self.play.fit()
             self.hero.configure(height=self.hero_h - int(26 * self.k) + self.play.need() + int(4 * self.k))
+            if getattr(self, "_setup_shown", False):
+                self.setup_card.fit()
             bal, game = self.tiles
             h = max(bal.need(), game.need())
             for c in (bal, game):
@@ -761,6 +864,142 @@ class Launcher:
 
     def say(self, text, fg=DIM):
         self.cdk_msg.configure(text=text, fg=fg)
+
+    # --- 「开始使用」清单 ---
+    def use_running_game(self):
+        """清单里的按钮：正在运行的游戏不是装了插件的那个，就把游戏目录 / 版本换成正在运行的，并把插件装进去。"""
+        st = self.read_status() or {}
+        run_dir, run_flavor = running_flavor(st.get("game_exe"))
+        if not run_flavor or run_flavor not in game_flavors(run_dir):
+            return
+        self.set_game_dir(run_dir, run_flavor)
+        self.install_if_missing()
+        self.update_setup()
+
+    def setup_state(self, on, phase, waited):
+        """四步各自的状态：{步骤: (记号, 记号颜色, 说明, 说明颜色, 按钮)}。按钮是 (文字, 回调) 或 None。
+        记号：✓ 完成 / ● 卡在这一步，需要用户做点什么 / ○ 还没轮到或正在等。"""
+        DONE, TODO, WAIT = ("✓", GOOD), ("●", WARN), ("○", DIM)
+        st = (self.read_status() or {}) if on else {}
+        r = self.relay
+        # 1. 额度
+        if r.own:
+            credit = DONE + ("使用自带模型，不占额度。", DIM, None)
+        elif r.unlimited:
+            credit = DONE + ("不限额。", DIM, None)
+        elif r.balance is None:
+            credit = WAIT + ("连不上翻译服务，稍后会自动重试。" if self.service_ok is False else "正在查询…", DIM, None)
+        elif r.trial_left > 0:
+            credit = DONE + ("免费额度还剩 %d 条。" % r.trial_left, DIM, None)
+        elif r.balance > 0:
+            credit = DONE + ("余额 %s。" % ("%s%.2f" % (r.currency, int(r.balance * 100) / 100)), DIM, None)
+        elif r.trial_claimed is False:
+            credit = TODO + ("新电脑可以免费翻译 200 条，无需注册。点下面「余额」里的「领取免费 200 条」。", TEXT, None)
+        else:
+            credit = TODO + ("额度用完了。点下面「余额」里的「购买兑换码」充值后才能继续翻译。", TEXT, None)
+        # 2. 游戏
+        if not on:
+            game = WAIT + ("翻译还没有启动，点上面的「启动」。", DIM, None)
+        elif phase is None:
+            game = WAIT + ("正在启动…", DIM, None)
+        elif phase == "win":
+            game = TODO + ("请打开魔兽世界。先开游戏还是先开本程序都可以。", TEXT, None)
+        else:
+            game = DONE + ("已找到游戏窗口。", DIM, None)
+        # 3. 插件
+        installed = bool(self.game_dir and self.flavor.get() and toc_version(
+            os.path.join(addon_dir(self.game_dir, self.flavor.get()), ADDON + ".toc")))
+        code = None
+        if phase == "ok":
+            addon = DONE + ("已收到插件的信号。", DIM, None)
+        elif not self.game_dir or not self.flavor.get():
+            addon = TODO + ("没有找到魔兽世界的安装目录。点下面「游戏」里的「游戏设置」，选择 World of Warcraft 文件夹。", TEXT, None)
+        elif not installed:
+            addon = TODO + ("插件还没有装进游戏。点下面的按钮安装。", TEXT, ("安装插件", self.install_addon))
+        elif phase == "addon" and waited < 8:
+            addon = WAIT + ("正在等插件的信号…", DIM, None)
+        elif phase == "addon":
+            if time.time() - getattr(self, "_off_checked", 0) > 15:        # 别每秒扫硬盘
+                self._off_checked, self._off_chars = time.time(), disabled_characters(self.game_dir, self.flavor.get())
+            code, text = link_diagnosis(st, self.game_dir, self.flavor.get(), self.addon_installed_at(),
+                                        getattr(self, "_off_chars", []))
+            addon = TODO + (text, TEXT, ("装到这个游戏", self.use_running_game) if code == "flavor" else None)
+        else:
+            addon = WAIT + ("插件已装好，打开游戏后自动连接。", DIM, None)
+        self.setup_why = code if phase == "addon" else ("win" if phase == "win" else "")
+        if self.setup_why:
+            diaglog.change("why", v=self.setup_why, credit=credit[0] == "✓")
+        # 4. 翻译
+        if st.get("tr", 0) > 0:
+            chat = DONE + ("已经翻译了 %d 句。" % st["tr"], DIM, None)
+        elif phase == "ok" and st.get("nobal", 0) > 0:
+            chat = TODO + ("收到了队友的发言，但没有额度，所以没有翻译。请先完成第一步。", TEXT, None)
+        elif phase == "ok":
+            chat = WAIT + ("已连上，等队友说话。想先试试：在游戏聊天框里打一句话，按 Ctrl+T。", TEXT, None)
+        else:
+            chat = WAIT + ("连上以后，队友的发言会显示在游戏里聊天框上方的「翻译」页。", DIM, None)
+        return {"credit": credit, "game": game, "addon": addon, "chat": chat}
+
+    def addon_installed_at(self):
+        """插件是什么时候装进游戏的：优先用装的时候记下的时间；老版本装的没记，用插件文件夹的创建时间。"""
+        at = self.settings.get("addon_installed_at")
+        if at and self.settings.get("addon_installed_to") == [self.game_dir, self.flavor.get()]:
+            return at
+        try:
+            return os.path.getctime(addon_dir(self.game_dir, self.flavor.get()))
+        except OSError:
+            return None
+
+    def update_setup(self):
+        """每秒看一次清单要不要显示、每一步写什么。只在内容变了的时候动控件。"""
+        if not getattr(self, "started", False):
+            return
+        on = self.running()
+        phase = self.link_phase() if on else None
+        waited = time.time() - getattr(self, "_phase_since", time.time())
+        st = (self.read_status() or {}) if on else {}
+        r = self.relay
+        used_before = (r.trial_claimed and 0 <= (r.trial_left or 0) < 200) or (r.balance or 0) > 0 or r.own or r.unlimited
+        if (st.get("tr", 0) > 0 or used_before) and not self.settings.get("onboarded"):
+            self.settings["onboarded"] = True                 # 翻译成功过（或者是用过的老用户）：以后不再一打开就显示
+            save_settings(self.settings)
+        stuck = on and ((phase == "addon" and waited > 20) or (phase == "win" and waited > self.STUCK_AFTER))
+        steps = self.setup_state(on, phase, waited)
+        order = ("credit", "game", "addon", "chat")
+        # 先说需要用户动手的那一步（●）；都只是在等（○）的话，说第一个没完成的
+        current = next((key for key in order if steps[key][0] == "●"), None) or next((key for key in order if steps[key][0] != "✓"), None)
+        show = current is not None and (not self.settings.get("onboarded") or stuck)
+        if show:
+            mark, color, text, text_color, button = steps[current]
+            sig = (current, mark, text, button and button[0], tuple(steps[key][0] for key in order))
+            if sig != self.setup_sig:
+                self.setup_sig = sig
+                for key in order:
+                    done = steps[key][0] == "✓"
+                    self.setup_marks[key].configure(text="✓" if done else ("●" if key == current else "○"),
+                                                    fg=GOOD if done else (WARN if key == current else DIM))
+                self.setup_count.configure(text="%d / 4" % (order.index(current) + 1))
+                self.setup_title.configure(text=self.setup_titles[current])
+                if i18n.ui() == "zh":
+                    text = re.sub(r"(?<=\d) (?=[\u4e00-\u9fff])", "\u00a0", text)      # 「200 条」不从中间断行
+                self.setup_detail.configure(text=text)
+                self.setup_button.pack_forget()
+                if button:
+                    self.setup_button.command = button[1]
+                    self.setup_button.set(text=button[0], enabled=True)
+                    # 按钮的宽度是创建时按当时的字算的：换了字（外语可能长得多）要重新算，不然两头的字被切掉
+                    self.setup_button.configure(width=self.setup_button.font.measure(i18n.tr(button[0])) + int(32 * self.k))
+                    self.setup_button.pack(anchor="w", pady=(int(8 * self.k), 0))
+                self.refit()
+        else:
+            self.setup_why = ""
+        if show != self._setup_shown:
+            self._setup_shown = show
+            if show:
+                self.setup_card.pack(fill="x", pady=(int(12 * self.k), 0), before=self.tiles_frame)
+            else:
+                self.setup_card.pack_forget()
+            self.refit()
 
     def sync_notice(self):
         self.refit()
@@ -898,6 +1137,10 @@ class Launcher:
             return
         self.write_addon_lang()
         self.refresh_addon()
+        self.settings.update(addon_installed_at=time.time(), addon_installed_to=[self.game_dir, self.flavor.get()])
+        save_settings(self.settings)
+        diaglog.note("addon_install", first=bool(first_time), flavor=self.flavor.get()[:20],
+                     ver=toc_version(os.path.join(target, ADDON + ".toc")) or "")
         if first_time:
             self.settings["addon_auto_installed"] = True     # 装过一次（手动或自动），以后就不再自动装
             save_settings(self.settings)
@@ -914,8 +1157,8 @@ class Launcher:
         target = os.path.join(addon_dir(self.game_dir, self.flavor.get()), "ChatBridge_Lang.lua")
         if not os.path.isdir(os.path.dirname(target)):
             return False
-        text = ('-- 简体 / 繁体：电脑上的启动器装插件时会改写这一行（"hans" 或 "hant"）。nil = 跟游戏客户端语言。\n'
-                'ChatBridgeLang = "%s"\n' % i18n.mode())
+        text = ('-- Written by the launcher: UI language of the addon ("hans", "hant", "en", "ru" ...). nil = follow the game client.\n'
+                'ChatBridgeLang = "%s"\n' % (i18n.mode() if i18n.ui() == "zh" else i18n.ui()))
         try:
             with open(target, encoding="utf-8") as f:
                 if f.read() == text:
@@ -929,13 +1172,10 @@ class Launcher:
         except OSError:
             return False
 
-    def toggle_lang(self):
-        """简体 ↔ 繁体：存进 config，改插件的语言文件，然后重新打开启动器（翻译在跑就接着跑）。"""
-        self.cfg = app.load_config()
-        self.cfg["lang"] = "hans" if i18n.mode() == "hant" else "hant"
-        app.save_config(self.cfg)
-        i18n.set_mode(self.cfg["lang"])
-        self.write_addon_lang()
+    def change_langs(self):
+        """换语言：记一笔「要重新选」，然后重新打开启动器——它一起来就先弹那两步（翻译在跑就接着跑）。"""
+        self.cfg["langs_ask"] = True
+        app.save_config(self.cfg, only=("langs_ask",))
         args = [sys.executable] if app.FROZEN else [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "main.py")]
         if self.running():
             args.append("--autostart")
@@ -945,7 +1185,7 @@ class Launcher:
             subprocess.Popen(args, close_fds=True)
         except OSError:
             claim_single_instance()
-            self.say("语言已经换了，但没能自动重新打开。关掉再打开一次就行。", WARN)
+            self.say("没能自动重新打开。关掉再打开一次就行。", WARN)
             return
         self.shutdown()
 
@@ -977,12 +1217,10 @@ class Launcher:
 
     # 翻译开着但还没接上游戏的两种情况，等多久以后给一句怎么办的提示（秒）
     STUCK_AFTER = 180
+    # 状态条上的字、一直接不上时状态条右边的小字。具体原因和做法写在「开始使用」清单里（update_setup）
     STUCK_TEXT = {
-        "win": ("等游戏打开", "游戏开着？看下面提示",
-                "翻译开着，但一直没找到游戏窗口。\n游戏没开就先打开；已经开着还这样，请点下面的「反馈问题」。"),
-        "addon": ("等插件信号", "还是这样？看下面提示",
-                  "找到游戏了，但没收到插件的信号。刚装的插件要完全退出游戏再进。\n"
-                  "还不行，就在角色选择界面的「插件」里确认 ChatBridge 已勾选。"),
+        "win": ("等游戏打开", "看下面的提示"),
+        "addon": ("等插件信号", "看下面的提示"),
     }
 
     def link_phase(self):
@@ -997,48 +1235,27 @@ class Launcher:
     def tick_once(self):
         on = self.running()
         phase = self.link_phase() if on else None
-        if phase != getattr(self, "_phase", None):          # 换了阶段重新计时，并收起上一个阶段的长提示
+        if phase != getattr(self, "_phase", None):          # 换了阶段重新计时
             self._phase, self._phase_since = phase, time.time()
-            if getattr(self, "_stuck_said", None) and self.cdk_msg.cget("text") == i18n.t(self._stuck_said):
-                self.say("")
-            self._stuck_said = None
+            diaglog.note("phase", v=phase or "", on=bool(on))
         waiting = phase in self.STUCK_TEXT
-        stuck = waiting and time.time() - self._phase_since > self.STUCK_AFTER
-        if phase == "addon" and not getattr(self, "_disabled_said", None):
-            # 找到游戏了但没收到插件信号：看是不是哪个角色把插件关了（这种不用等 3 分钟）。
-            # 等 20 秒再说（登录、过加载画面时本来就暂时没信号），之后每 15 秒看一次，别每秒扫硬盘
-            waited = time.time() - self._phase_since
-            if waited > 20 and time.time() - getattr(self, "_disabled_checked", 0) > 15:
-                self._disabled_checked = time.time()
-                off = disabled_characters(self.game_dir, self.flavor.get())
-                if off and not self.cdk_msg.cget("text"):
-                    self._disabled_said = ("角色 %s 没启用 ChatBridge 插件：在游戏里按 Esc → 插件，勾上 ChatBridge，再输入 /reload。"
-                                           % "、".join(off[:3]))
-                    self.say(self._disabled_said, fg=WARN)
-        elif phase != "addon":
-            if getattr(self, "_disabled_said", None) and self.cdk_msg.cget("text") == i18n.t(self._disabled_said):
-                self.say("")                         # 接上了（或游戏关了）：这句提示收起来
-            self._disabled_said = None
+        stuck = waiting and time.time() - self._phase_since > (20 if phase == "addon" else self.STUCK_AFTER)
         self.run_dot.configure(fg=(WARN if waiting else GOOD) if on else DIM)
         self.run_label.configure(text=(self.STUCK_TEXT[phase][0] if waiting else "翻译运行中") if on else "未启动")
-        if stuck and not self._stuck_said and not self.cdk_msg.cget("text"):
-            # 先开翻译、后开游戏是正常用法，所以前 3 分钟只显示「等游戏打开」；一直接不上才说怎么办。
-            # 提示行正被别的消息（兑换结果等）占着时先不抢，下一秒再看。
-            self._stuck_said = self.STUCK_TEXT[phase][2]
-            self.say(self._stuck_said, fg=WARN)
         if on != getattr(self, "_shown_on", None):          # 启动 / 停止只显示一个
             self._shown_on = on
             self.refit()
             (self.start_button if on else self.stop_button).pack_forget()
-            (self.stop_button if on else self.start_button).pack(side="right")
+            (self.stop_button if on else self.start_button).pack(side="right", before=self.run_dot)
+        self.update_setup()
         if on:
             self.run_hint.configure(text=self.STUCK_TEXT[phase][1] if stuck else "窗口可以最小化，别关")
         elif self.proc is not None:
             self.proc = None
-            self.run_hint.configure(text="已停止，下次玩之前再点「启动」")
+            self.run_hint.configure(text="已停止。点「启动」继续翻译，下次打开程序会自动启动")
         elif (not self.run_hint.cget("text") or self.run_hint.cget("text") == i18n.t("窗口可以最小化，别关")
               or self.run_hint.cget("text") in [i18n.t(v[1]) for v in self.STUCK_TEXT.values()]):
-            self.run_hint.configure(text="每次玩之前点「启动」")
+            self.run_hint.configure(text="启动中…" if self.settings.get("auto_start", True) else "每次玩之前点「启动」")
 
     def again(self, ms, fn):
         """定时循环排下一次。所有自己给自己排期的循环（pump、tick、定时查余额…）都用它，并且放在 finally 里调：
@@ -1090,6 +1307,9 @@ class Launcher:
                       "chat=%d" % int(st.get("chat", 0)), "tr=%d" % int(st.get("tr", 0)),
                       "err=%d" % int(st.get("err", 0)), "nobal=%d" % int(st.get("nobal", 0)),
                       "lost=%d" % int(st.get("lost", 0))]
+            why = getattr(self, "setup_why", "")
+            if why:
+                parts.append("why=" + why)
         return ";".join(parts)
 
     def refresh_account(self):
@@ -1148,7 +1368,8 @@ class Launcher:
                 self.update_banner_notes.pack_forget()
             self.update_banner.configure(highlightbackground=BAD if too_old else GOLD)
             if not self.update_banner.winfo_ismapped():
-                self.update_banner.pack(fill="x", pady=(int(12 * self.k), 0), before=self.tiles_frame)
+                self.update_banner.pack(fill="x", pady=(int(12 * self.k), 0),
+                                        before=self.setup_card if self._setup_shown else self.tiles_frame)   # 横幅在最上面
                 self.refit()
             write_update_hint({"latest": info["version"], "min": low if too_old else ""})
         else:
@@ -1188,7 +1409,7 @@ class Launcher:
             args = [path, "--silent", "--dir", install_dir, "--launch"]
             if self.running():
                 args.append("--autostart")
-            if not os.path.exists(os.path.join(desktop_dir(), "魔兽聊天翻译.lnk")):
+            if not os.path.exists(os.path.join(desktop_dir(), "RuneLingo.lnk")):
                 args.append("--no-shortcut")              # 用户删掉了桌面图标，就别再给他建回来
             self.update_label.configure(text="正在安装新版本，马上会自动重新打开…", fg=GOLD)
             self.root.update()
@@ -1206,7 +1427,7 @@ class Launcher:
     def show_balance(self):
         if self.relay.own:
             self.balance_label.configure(text="自带模型", fg=GOOD)
-            self.balance_sub.configure(text="翻译走你自己的模型，不扣额度", fg=DIM)
+            self.balance_sub.configure(text="翻译走你自己的模型，不占额度", fg=DIM)
         elif self.relay.unlimited:
             self.balance_label.configure(text="不限额", fg=GOOD)
             self.balance_sub.configure(text="", fg=DIM)
@@ -1225,24 +1446,32 @@ class Launcher:
             elif self.relay.balance <= 0:
                 self.balance_sub.configure(text="额度用完了，充值后才能接着翻", fg=BAD)
             else:
-                self.balance_sub.configure(text="中文消息不扣钱", fg=DIM)
-        # 「领取免费 200 条」：线上服务、没领过才显示；这时兑换变成下面一行小字
-        show = (not self.relay.own and not self.relay.unlimited and self.relay.trial_claimed is False)
+                self.balance_sub.configure(text="中文消息不翻译，不占额度", fg=DIM)
+        # 余额下面的按钮：线上服务没领过试用 ->「领取免费 200 条」；领过了 ->「购买兑换码」（打开官网的价格那一段）；
+        # 这两种情况下兑换都变成下面一行小字。自带模型、不限额的只留「兑换 / 推广码」
+        if self.relay.own or self.relay.unlimited:
+            show = "redeem"
+        else:
+            show = "trial" if self.relay.trial_claimed is False else "buy"
         self.refit()
         if show != getattr(self, "_trial_shown", None):
             self._trial_shown = show
-            for w in (self.trial_button, self.redeem_open, self.redeem_link):
+            for w in (self.trial_button, self.buy_button, self.redeem_open, self.redeem_link):
                 w.pack_forget()
-            if show:
-                self.trial_button.pack(fill="x")
-                self.redeem_link.pack(fill="x", pady=(int(6 * self.k), 0))
-            else:
+            if show == "redeem":
                 self.redeem_open.pack(fill="x")
+            else:
+                (self.trial_button if show == "trial" else self.buy_button).pack(fill="x")
+                self.redeem_link.pack(fill="x", pady=(int(6 * self.k), 0))
 
     def claim_trial(self):
         self.trial_button.set(enabled=False)
         self.cdk_msg.configure(text="正在申请免费试用…", fg=DIM)
         self.background("trial_started", self.relay.start_trial)
+
+    def open_site(self, path="/"):
+        import webbrowser
+        webbrowser.open(site_url(path))
 
     def open_url(self, url):
         """用浏览器打开服务器返回的链接（领试用、推广码的验证页）。链接不在允许范围内就不打开，返回 False。
@@ -1272,6 +1501,7 @@ class Launcher:
         if self.relay.trial_left > 0:
             self.trial_polls = 0
             self.cdk_msg.configure(text="免费试用已到账：%d 条，30 天内有效。" % self.relay.trial_left, fg=GOOD)
+            diaglog.note("trial", ok=True)
             self.restart_overlay()                  # 翻译在跑的话重启一下：它可能记着「额度用完了」
             return
         try:
@@ -1339,7 +1569,9 @@ class Launcher:
              "addon_bundled": toc_version(resource("addon", ADDON, ADDON + ".toc")) or "",
              "overlay_running": self.running(), "service_ok": bool(self.service_ok), "own_model": bool(self.relay.own),
              "has_balance": bool((self.relay.balance or 0) > 0), "trial_left": int(self.relay.trial_left or 0),
-             "trial_claimed": bool(self.relay.trial_claimed), "scale": round(self.k, 2)}
+             "trial_claimed": bool(self.relay.trial_claimed), "scale": round(self.k, 2),
+             "my_lang": app.chat_langs(self.cfg)[0], "out_lang": app.chat_langs(self.cfg)[1],
+             "onboarded": bool(self.settings.get("onboarded")), "stuck": getattr(self, "setup_why", "") or ""}
         st = self.read_status()
         if st:
             d.update(game_window=bool(st.get("win")), addon_signal=bool(st.get("addon")),
@@ -1350,6 +1582,50 @@ class Launcher:
                      minutes_since_chat=int((time.time() - st["last_chat"]) / 60) if st.get("last_chat") else -1,
                      by_channel=st.get("chan") or {}, by_error=st.get("errs") or {})
         return d
+
+    def diag_preview_text(self):
+        """勾了「附带排障信息」会发送的全部内容，原样给用户看。"""
+        now = json.dumps(self.diagnostics(), ensure_ascii=False, indent=1)
+        log = diaglog.as_text(diaglog.tail(DIAG_UPLOAD_BYTES))
+        return "%s\n%s\n\n%s\n%s" % (i18n.t("一、此刻的状态"), now, i18n.t("二、最近的连接过程（时间、事件、数字）"),
+                                     log or i18n.t("（还没有记录）"))
+
+    def show_diag_preview(self, parent):
+        win = tk.Toplevel(parent)
+        win.withdraw()
+        win.title("会发送的排障信息")
+        win.configure(bg=BG, padx=int(16 * self.k), pady=int(14 * self.k))
+        win.resizable(False, False)
+        win.transient(parent)
+        try:
+            win.iconbitmap(resource("assets", icon_name()))
+        except tk.TclError:
+            pass
+        tk.Label(win, text="下面是勾选后会随反馈一起发送的全部内容。里面没有聊天内容、角色名、兑换码和密钥。", bg=BG, fg=TEXT,
+                 font=(FONT, 9), anchor="w", justify="left", wraplength=int(520 * self.k)).pack(fill="x")
+        box = tk.Frame(win, bg=EDGE, padx=1, pady=1)
+        box.pack(fill="both", expand=True, pady=(int(8 * self.k), 0))
+        # 深色界面里系统自带的滚动条是白的，很突兀：不放滚动条，用鼠标滚轮翻；下面一行写明有多少行
+        view = tk.Text(box, bg=FIELD, fg=TEXT, relief="flat", font=("Consolas", 9), width=96, height=24, wrap="char",
+                       padx=int(8 * self.k), pady=int(6 * self.k))
+        view.pack(fill="both", expand=True, padx=1, pady=1)
+        content = self.diag_preview_text()
+        view.insert("1.0", content, (i18n.RAW_TAG,))            # 原样显示，不过界面文字转换
+        view.configure(state="disabled")
+        row = tk.Frame(win, bg=BG)
+        row.pack(fill="x", pady=(int(10 * self.k), 0))
+        note_ = tk.Label(row, text="共 %d 行，用鼠标滚轮往下翻" % len(content.splitlines()), bg=BG, fg=DIM, font=(FONT, 9), anchor="w")
+        note_.pack(side="left")
+
+        def copy():
+            self.root.clipboard_clear()
+            self.root.clipboard_append(content)
+            note_.configure(text="已复制", fg=GOOD)
+        WowButton(row, "关闭", win.destroy, width=7).pack(side="right")
+        WowButton(row, "复制", copy, width=7).pack(side="right", padx=(0, int(8 * self.k)))
+        self.center(win)
+        self.show_window(win)
+        return win
 
     def open_feedback(self):
         """反馈窗口：两页。「我的反馈」：每条反馈（工单）一行，点开看这一条的对话、单独回复；「提新问题」：新开一条。"""
@@ -1575,10 +1851,13 @@ class Launcher:
                        width=46, height=7, wrap="word")
         text.pack(fill="x", padx=1, pady=1)
         with_diag = tk.BooleanVar(value=True)
-        tk.Checkbutton(np_, text="附带诊断信息：版本、游戏和插件的连接情况、各频道收到的消息数。不含聊天内容和角色名。",
+        tk.Checkbutton(np_, text="附带排障信息（可选）：版本、系统、游戏和插件的连接过程、出错的位置。不会上传聊天内容、角色名和兑换码。",
                        variable=with_diag, bg=BG, fg=TEXT, selectcolor=FIELD, activebackground=BG,
                        activeforeground=GOLD, font=(FONT, 9), anchor="w", wraplength=wrap,
                        justify="left").pack(fill="x", pady=(8, 0))
+        peek = tk.Label(np_, text="查看会发送的内容 ›", bg=BG, fg=GOLD, font=(FONT, 9), cursor="hand2", anchor="w")
+        peek.pack(fill="x", padx=(int(22 * self.k), 0))
+        peek.bind("<ButtonRelease-1>", lambda e: self.show_diag_preview(win))
         promise = tk.Label(np_, text="我们会在 48 小时内在「我的反馈」里回复你。有回复时，启动器的「反馈问题」会变红，游戏里的翻译页也会提示。",
                            bg=BG, fg=GOLD, font=(FONT, 9), anchor="w", justify="left", wraplength=wrap)
         promise.pack(fill="x", pady=(8, 0))
@@ -1597,6 +1876,7 @@ class Launcher:
             payload = {"kind": code, "text": content[:2000], "version": APP_VERSION}
             if with_diag.get():
                 payload["diag"] = self.diagnostics()
+                payload["log"] = diaglog.tail(DIAG_UPLOAD_BYTES)
             send_button.set(enabled=False)
             msg.configure(text="正在发送…", fg=DIM)
             self.background("feedback_sent", lambda: self.relay.feedback(payload) + (win, sent))
@@ -1617,7 +1897,7 @@ class Launcher:
         send_button = WowButton(row, "发送", send, width=7, primary=True)
         send_button.pack(side="right")
         WowButton(row, "关闭", win.destroy, width=7).pack(side="right", padx=(0, 8))
-        tk.Label(row, text="网页版：wow.husen.ca/feedback", bg=BG, fg=DIM, font=(FONT, 8),
+        tk.Label(row, text="网页版：runelingo.com/feedback", bg=BG, fg=DIM, font=(FONT, 8),
                  anchor="w").pack(side="left")
 
         # 有新回复：先停在「我的反馈」；不然先停在「提新问题」，读到以前的反馈后标签上写条数
@@ -1793,7 +2073,7 @@ class Launcher:
         wrap = int(380 * self.k)
         m = self.cfg.get("own_model") or {}
         tk.Label(body, text="用你自己的模型翻译：选一家服务商，把密钥粘进来就能用。\n"
-                            "打开后翻译不经过线上服务、不扣额度；密钥只存在这台电脑上，只发给你选的这家。",
+                            "打开后翻译不经过线上服务、不占额度；密钥只存在这台电脑上，只发给你选的这家。",
                  bg=BG, fg=DIM, font=(FONT, 9), anchor="w", justify="left", wraplength=int(520 * self.k)).pack(fill="x")
         # 醒目提醒（Sen 2026-11-28）：黑话翻译是线上服务的能力，自带模型翻得准不准和我们无关
         warn = tk.Frame(body, bg=CARD, highlightthickness=1, highlightbackground=WARN)
@@ -2000,7 +2280,7 @@ _instance_mutex = None           # 锁的句柄。要一直留着：句柄一关
 
 def show_running_launcher():
     """把已经开着的启动器窗口提到前面。找到了返回 True。"""
-    titles = [WINDOW_TITLE]
+    titles = [WINDOW_TITLE, BRAND]                  # 非中文界面的标题只有品牌名
     try:
         titles.append(i18n.to_hant(WINDOW_TITLE))        # 那个启动器可能是繁体界面，标题也是繁体的
     except Exception:
@@ -2107,14 +2387,14 @@ def selftest(out_path):
                 note(bool(w.bind("<ButtonRelease-1>")), "「%s」有点击绑定" % (w.text if isinstance(w, WowButton) else w.cget("text")))
             for w in links:
                 label = w.cget("text")
-                if label in ("繁體中文", "简体中文"):
-                    continue                     # 会重启程序
+                if w.command == app_.change_langs:
+                    continue                     # 「语言」会重新打开程序
                 before = [t for t in app_.root.winfo_children() if isinstance(t, tk.Toplevel)]
                 click(w)
                 new = [t for t in app_.root.winfo_children() if isinstance(t, tk.Toplevel) and t not in before]
                 for t in new:
                     t.attributes("-alpha", 0.0)
-                acted = bool(new) or not w.enabled or "检查更新" in app_.update_label.cget("text")                     or "正在检查" in app_.update_label.cget("text")
+                acted = bool(new) or not w.enabled or w is app_.update_button     # 「检查更新」不开窗口，只改页脚
                 note(acted, "真点「%s」有反应" % label)
                 for t in new:
                     inner = [x for x in walk(t) if isinstance(x, WowButton)]
@@ -2135,6 +2415,40 @@ def selftest(out_path):
     app_.run()
 
 
+def ask_languages():
+    """第一次打开（或者用户点了「更改」）：问两件事——你的语言、服务器的语言。返回 False = 第一次就把窗口关了，不往下走。"""
+    cfg = app.load_config()
+    chosen = app.langs_chosen(cfg)
+    if chosen and not cfg.get("langs_ask"):
+        return True
+    import firstrun
+    i18n.set_mode(cfg.get("lang", "auto"))
+    mine, server = app.chat_langs(cfg)
+    if not chosen:                                  # 安装时用的语言（从哪种语言的网页下载的）优先于 Windows 语言
+        try:
+            with open(os.path.join(os.path.dirname(sys.executable), "install_lang.txt"), encoding="utf-8") as f:
+                named = f.read().strip()
+            if app.FROZEN and named == "hant":
+                mine = "zh"
+                i18n.set_mode("hant")
+            elif app.FROZEN and named in app.LANG_CODES:
+                mine = named
+        except OSError:
+            pass
+    result = firstrun.FirstRun(mine, i18n.mode() if mine == "zh" else None, server if chosen else None,
+                               icon=resource("assets", "icon.ico")).run()
+    cfg = app.load_config()
+    cfg.pop("langs_ask", None)
+    if result:
+        cfg["my_lang"], variant, cfg["out_lang"] = result
+        if variant:
+            cfg["lang"] = variant
+        elif cfg["my_lang"] != "zh":
+            cfg["lang"] = "hans"
+    app.save_config(cfg)
+    return bool(result) or chosen
+
+
 def main():
     try:
         ctypes.windll.shcore.SetProcessDpiAwareness(2)
@@ -2143,6 +2457,8 @@ def main():
     if SELFTEST:
         return selftest(SELFTEST)
     if not claim_single_instance():
+        return
+    if not ask_languages():
         return
     Launcher().run()
 

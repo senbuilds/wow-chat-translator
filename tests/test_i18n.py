@@ -41,7 +41,7 @@ check(i18n.t("开发版不自动安装") == "開發版不自動安裝", "「开�
 check(i18n.t("服务器") == "伺服器" and i18n.t("窗口可以最小化") == "視窗可以最小化", "台湾常用词：伺服器、視窗")
 check(i18n.to_hans("我來打斷骷髏，第二個我打不到") == "我来打断骷髅，第二个我打不到", "玩家打的繁体发出去前转回简体（黑话表只认简体）")
 check(i18n.to_hans("我来打断骷髅") == "我来打断骷髅", "简体原样")
-check(i18n.site("/guide/install.html") == "https://wow.husen.ca/hant/guide/install.html", "繁体模式的官网链接指到 /hant/")
+check(i18n.site("/guide/install.html") == "https://runelingo.com/hant/guide/install.html", "繁体模式的官网链接指到 /hant/")
 
 # --- 聊天内容不过台湾词表（词表不是幂等的，只用在程序自己的界面文字上）---
 # 队友的中文原话：glyph() 只转字形，不换词
@@ -101,8 +101,8 @@ root.destroy()
 
 import launcher  # noqa: E402
 i18n.set_mode("hant")
-check(launcher.hant_url("https://wow.husen.ca/trial?k=promo&t=abc") == "https://wow.husen.ca/hant/trial?k=promo&t=abc",
+check(launcher.hant_url("https://runelingo.com/trial?k=promo&t=abc") == "https://runelingo.com/hant/trial?k=promo&t=abc",
       "繁体模式：领试用 / 推广码验证页开繁体版")
 i18n.set_mode("hans")
-check(launcher.hant_url("https://wow.husen.ca/trial?t=abc") == "https://wow.husen.ca/trial?t=abc", "简体模式不改链接")
+check(launcher.hant_url("https://runelingo.com/trial?t=abc") == "https://runelingo.com/trial?t=abc", "简体模式不改链接")
 print("全部通过：%d 项" % ok)

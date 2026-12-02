@@ -148,7 +148,7 @@ class FakeRelay:
     def __init__(self):
         self.calls = []
 
-    def translate(self, text, direction, context=None):
+    def translate(self, text, direction, context=None, langs=None, hint=None):
         self.calls.append((text, direction, context))
         return "译:" + text, None
 

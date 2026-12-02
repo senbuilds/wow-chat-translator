@@ -23,7 +23,8 @@ import webbrowser
 import zipfile
 from tkinter import filedialog
 
-APP_NAME = "魔兽聊天翻译"
+APP_NAME = "RuneLingo"          # 快捷方式、安装界面、「应用」列表里的名字（各语言都一样）
+OLD_NAMES = ("魔兽聊天翻译", "ChatBridge")   # 改名前的快捷方式名：装新版时顺手删掉
 try:
     from version import VERSION as APP_VERSION       # 打包时从 app/version.py 带进来
 except ImportError:
@@ -39,10 +40,54 @@ SEC, SEC_HOVER = "#2a1e15", "#3a2a1d"           # 次按钮：深棕底、细线
 BTN_OFF, OFF_TEXT, OFF_EDGE = "#211710", "#6f604f", "#2e241c"
 GOOD, BAD = "#8fc46a", "#e8664f"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-PRIVACY_URL = "https://wow.husen.ca/privacy.html"
-PRIVACY_TEXT = ("默认使用线上翻译：要翻译的那句话和一个匿名设备编号会发到 wow.husen.ca，服务器不保存聊天内容。"
+PRIVACY_URL = "https://runelingo.com/privacy.html"
+PRIVACY_TEXT = ("默认使用线上翻译：要翻译的那句话和一个匿名设备编号会发到 runelingo.com，服务器不保存聊天内容。"
                 "程序还会报几项匿名数字（版本、连接状态、消息条数），用来排查装好后用不了的问题。"
                 "不想经过我们的服务器，可以在启动器里改用「自带模型」。")
+
+
+LANG_CODES = ("zh", "en", "ko", "de", "fr", "es", "pt", "it", "ru")
+WINDOWS_LANG = {0x04: "zh", 0x09: "en", 0x12: "ko", 0x07: "de", 0x0C: "fr", 0x0A: "es", 0x16: "pt", 0x10: "it",
+                0x19: "ru"}
+INSTALL_LANG = None        # 界面语言；也会写进安装目录的 install_lang.txt，程序第一次打开时拿它预选「你的语言」
+
+
+def lang_from_name(path):
+    """安装包文件名里的语言：RuneLingo-Setup-ru.exe、RuneLingo-Setup-ru (1).exe（浏览器重复下载时加的序号）。"""
+    m = re.search(r"[-_](zh|hant|en|ko|de|fr|es|pt|it|ru)(?:[ ._-]*\(\d+\))?\.exe$", os.path.basename(path), re.I)
+    return m.group(1).lower() if m else None
+
+
+def pick_language():
+    """定下安装界面的语言，返回语言代码（中文返回 zh；简繁另由 i18n 按系统判断，文件名写 hant 就强制繁体）。"""
+    global INSTALL_LANG
+    named = lang_from_name(sys.executable if getattr(sys, "frozen", False) else sys.argv[0])
+    try:
+        system = WINDOWS_LANG.get(ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF)
+    except Exception:
+        system = None
+    lang = named or system or "en"
+    try:
+        import i18n
+        if lang in ("zh", "hant"):
+            i18n.set_mode("hant" if lang == "hant" else "auto")
+        else:
+            i18n.set_mode("hans")
+            if i18n.set_ui(lang) == "zh":            # 没带上这种语言的文字：退回中文界面
+                lang = "zh"
+    except Exception:
+        lang = "zh"
+    INSTALL_LANG = lang
+    return INSTALL_LANG
+
+
+def tr(text):
+    """拼进别的字里的小段（标题后缀、链接前面的说明）：先换成安装界面的语言。"""
+    try:
+        import i18n
+        return i18n.tr(text)
+    except Exception:
+        return text
 
 
 def resource(name):
@@ -65,6 +110,12 @@ def ps_quote(text):
     return re.sub("(['\u2018\u2019\u201a\u201b])", r"\1\1", text)
 
 
+def remove_old_shortcuts():
+    script = ("foreach ($d in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) { "
+              + "".join("Remove-Item (Join-Path $d '%s.lnk') -ErrorAction SilentlyContinue; " % ps_quote(n) for n in OLD_NAMES) + "}")
+    subprocess.run(["powershell", "-NoProfile", "-Command", script], creationflags=NO_WINDOW, timeout=30)
+
+
 def make_shortcuts(target_dir):
     """桌面和开始菜单各建一个快捷方式。桌面可能被 OneDrive 接管，所以让系统自己报路径。"""
     exe = os.path.join(target_dir, EXE)
@@ -77,6 +128,9 @@ def make_shortcuts(target_dir):
     except Exception:
         pass
     script = (
+        "foreach ($d in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) { "
+        + "".join("Remove-Item (Join-Path $d '%s.lnk') -ErrorAction SilentlyContinue; " % ps_quote(n) for n in OLD_NAMES)
+        + "}; "
         "$w = New-Object -ComObject WScript.Shell; "
         "foreach ($d in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) { "
         "$s = $w.CreateShortcut((Join-Path $d '%s.lnk')); $s.TargetPath = '%s'; $s.WorkingDirectory = '%s'; "
@@ -118,7 +172,8 @@ def write_uninstaller(target_dir):
         'if "%~1"=="--cleanup" goto cleanup',
         "taskkill /F /IM %s >nul 2>&1" % EXE,
         'powershell -NoProfile -Command "foreach ($d in @([Environment]::GetFolderPath(\'Desktop\'), '
-        '[Environment]::GetFolderPath(\'Programs\'))) { Remove-Item (Join-Path $d \'%s.lnk\') -ErrorAction SilentlyContinue }"' % APP_NAME,
+        '[Environment]::GetFolderPath(\'Programs\'))) { foreach ($n in @(%s)) { Remove-Item (Join-Path $d ($n + \'.lnk\')) -ErrorAction SilentlyContinue } }"'
+        % ", ".join("\'%s\'" % n for n in (APP_NAME,) + OLD_NAMES),
         'reg delete "HKCU\\%s" /f >nul 2>&1' % REG_KEY,
         "rem 余额和设置在 %APPDATA%\\WoWChatTranslator，卸载时特意留着；游戏里的插件请在游戏目录里自己删。",
         "if not defined TARGET goto finish",
@@ -138,6 +193,7 @@ def write_uninstaller(target_dir):
         'if not exist "%TARGET%\\' + EXE + '" goto cleanup_done',
         'if exist "%TARGET%\\_internal" rmdir /s /q "%TARGET%\\_internal"',
         'del /f /q "%TARGET%\\' + EXE + '" >nul 2>&1',
+        'del /f /q "%TARGET%\\install_lang.txt" >nul 2>&1',
         'del /f /q "%TARGET%\\uninstall.cmd" >nul 2>&1',
         'rmdir "%TARGET%" >nul 2>&1',
         ":cleanup_done",
@@ -151,8 +207,8 @@ def write_uninstaller(target_dir):
 def register(target_dir, uninstaller):
     import winreg
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, REG_KEY) as k:
-        for name, value in (("DisplayName", APP_NAME + " (ChatBridge Translator)"), ("DisplayVersion", APP_VERSION),
-                            ("Publisher", "ChatBridge Translator"),
+        for name, value in (("DisplayName", APP_NAME), ("DisplayVersion", APP_VERSION),
+                            ("Publisher", "RuneLingo"),
                             ("InstallLocation", target_dir), ("DisplayIcon", os.path.join(target_dir, EXE)),
                             # 外面多包一层引号：cmd /c 遇到「开头是引号、且不止一对」会剥掉最外面那层，
                             # 里面那对原样留下。只包一层的话，路径里有 & ( ) 时 cmd 会连这层也剥掉，带空格的路径就断了
@@ -307,7 +363,7 @@ def install(target_dir, shortcut=True, registry=True, progress=lambda text: None
             os.rmdir(backup)                     # 只删空的：万一旧文件没能放回去，它们还在这里，不能丢
         except OSError:
             pass
-        raise RuntimeError("旧版本的文件还被占用着，没能换成新版。请关掉魔兽聊天翻译再试。")
+        raise RuntimeError("旧版本的文件还被占用着，没能换成新版。请关掉 RuneLingo 再试。")
     shutil.rmtree(staging, ignore_errors=True)
     shutil.rmtree(backup, ignore_errors=True)
     if not os.path.isfile(os.path.join(target_dir, EXE)):
@@ -322,6 +378,11 @@ def install(target_dir, shortcut=True, registry=True, progress=lambda text: None
             register(target_dir, uninstaller)
         except OSError:
             pass                                 # 登记不上不影响使用
+    if not shortcut:                             # 不建快捷方式时也把改名前的旧图标删掉（开始菜单里的旧名字会一直留着）
+        try:
+            remove_old_shortcuts()
+        except Exception:
+            pass
     if shortcut:
         progress("创建桌面快捷方式…")
         try:
@@ -330,21 +391,31 @@ def install(target_dir, shortcut=True, registry=True, progress=lambda text: None
             ok, err = False, str(e)
         if not ok and shortcut_fatal:
             raise RuntimeError("程序已装好，但快捷方式没建成：%s\n可以自己到 %s 里找 %s。" % (err, target_dir, EXE))
+    if INSTALL_LANG:                              # 告诉程序安装时用的语言：第一次打开时预选成「你的语言」
+        try:
+            with open(os.path.join(target_dir, "install_lang.txt"), "w", encoding="utf-8") as f:
+                f.write(INSTALL_LANG)
+        except OSError:
+            pass
     return os.path.join(target_dir, EXE)
 
 
 class Wizard:
     def __init__(self):
-        try:                                      # 繁体中文的系统显示繁体（安装时还没有设置，只看系统语言）
+        try:                                      # 界面语言：文件名里带的 > 系统语言；繁体中文的系统显示繁体
             import i18n
-            if i18n.set_mode("auto") == "hant":
-                global PRIVACY_URL
-                PRIVACY_URL = "https://wow.husen.ca/hant/privacy.html"
+            pick_language()
+            global PRIVACY_URL
+            if i18n.ui() == "zh" and i18n.mode() == "hant":
+                PRIVACY_URL = "https://runelingo.com/hant/privacy.html"
+            elif i18n.ui() != "zh":
+                PRIVACY_URL = "https://runelingo.com/%s/privacy.html" % i18n.ui()
             i18n.install_tk_hook()
+            suffix = i18n.tr(" 安装")
         except Exception:
-            pass
+            suffix = " 安装"
         root = self.root = tk.Tk()
-        root.title(APP_NAME + " 安装")
+        root.title(APP_NAME + suffix)
         try:                                      # 标题栏用深色（Windows 10/11），不支持就算了
             root.update_idletasks()
             on = ctypes.c_int(1)
@@ -364,7 +435,7 @@ class Wizard:
         body = tk.Frame(root, bg=BG, padx=int(20 * k), pady=int(16 * k))
         body.pack()
         tk.Label(body, text=APP_NAME, bg=BG, fg=WHITE, font=(FONT, 18, "bold")).pack(anchor="w")
-        tk.Label(body, text="ChatBridge Translator · 安装 %s 版" % APP_VERSION, bg=BG, fg=DIM,
+        tk.Label(body, text="RuneLingo · 安装 %s 版" % APP_VERSION, bg=BG, fg=DIM,
                  font=(FONT, 9, "bold")).pack(anchor="w", pady=(0, 14))
         tk.Frame(body, bg=EDGE, height=1).pack(fill="x")
         p = tk.Frame(body, bg=PANEL, pady=12)
@@ -379,7 +450,7 @@ class Wizard:
         tk.Checkbutton(p, text="在桌面创建快捷方式", variable=self.shortcut, bg=PANEL, fg=TEXT, selectcolor="#120b07",
                        activebackground=PANEL, activeforeground=TEXT, font=(FONT, 10), anchor="w").pack(fill="x", pady=(10, 0))
         self.auto_update = tk.BooleanVar(value=load_launcher_settings().get("auto_check_update", True))
-        tk.Checkbutton(p, text="启动时自动检查更新（会访问 wow.husen.ca）", variable=self.auto_update, bg=PANEL, fg=TEXT,
+        tk.Checkbutton(p, text="启动时自动检查更新（会访问 runelingo.com）", variable=self.auto_update, bg=PANEL, fg=TEXT,
                        selectcolor="#120b07", activebackground=PANEL, activeforeground=TEXT, font=(FONT, 10),
                        anchor="w").pack(fill="x")
         tk.Label(p, text="不需要管理员权限。升级时再装一次就行，余额和设置都会保留。", bg=PANEL, fg=DIM, font=(FONT, 9),
@@ -389,7 +460,7 @@ class Wizard:
         tk.Label(p, text="隐私", bg=PANEL, fg=GOLD_DIM, font=(FONT, 10, "bold"), anchor="w").pack(fill="x", pady=(10, 0))
         tk.Label(p, text=PRIVACY_TEXT, bg=PANEL, fg=DIM, font=(FONT, 9), anchor="w", justify="left",
                  wraplength=wrap).pack(fill="x", pady=(4, 0))
-        link = tk.Label(p, text="完整隐私说明：" + PRIVACY_URL, bg=PANEL, fg=GOLD, font=(FONT, 9, "underline"),
+        link = tk.Label(p, text=tr("完整隐私说明：").rstrip() + ("" if INSTALL_LANG in (None, "zh") else " ") + PRIVACY_URL, bg=PANEL, fg=GOLD, font=(FONT, 9, "underline"),
                         anchor="w", cursor="hand2")
         link.pack(fill="x", pady=(4, 0))
         link.bind("<ButtonRelease-1>", lambda e: webbrowser.open(PRIVACY_URL))
@@ -411,8 +482,9 @@ class Wizard:
     def button(self, parent, text, command, width, primary=True):
         colors = (BTN, BTN_HOVER, WHITE, BTN) if primary else (SEC, SEC_HOVER, TEXT, EDGE)
         frame = tk.Frame(parent, bg=colors[3], padx=1, pady=1)
-        face = tk.Label(frame, text=text, bg=colors[0], fg=colors[2], font=(FONT, 10, "bold"), width=width, pady=5,
-                        cursor="hand2")
+        wide = INSTALL_LANG not in (None, "zh")          # 别的语言的按钮字比中文长：不按字数定宽，按文字自己的宽度
+        face = tk.Label(frame, text=text, bg=colors[0], fg=colors[2], font=(FONT, 10, "bold"),
+                        width=0 if wide else width, padx=16 if wide else 1, pady=5, cursor="hand2")
         face.pack()
         frame.face, frame.enabled, frame.command, frame.colors = face, True, command, colors
         face.bind("<Enter>", lambda e: frame.enabled and face.configure(bg=colors[1]))
@@ -492,9 +564,11 @@ class Wizard:
 def message_box(text):
     """弹一个系统消息框。安装包是不带控制台的程序，静默模式下出了事只有这一个办法告诉用户。"""
     title = APP_NAME
-    try:                                          # 繁体中文的系统显示繁体
+    try:                                          # 和安装界面同一种语言
         import i18n
-        i18n.set_mode("auto")
+        if INSTALL_LANG is None:
+            pick_language()
+        title = APP_NAME
         text, title = i18n.t(text), i18n.t(title)
     except Exception:
         pass
@@ -540,7 +614,7 @@ def silent_failed(target, args, error):
     else:                                        # 没料到的错误：原样带上，用户截图反馈时我们看得懂
         reason = "安装程序出了点问题（%s: %s）" % (error.__class__.__name__, error)
     message_box("更新没装上：%s。%s" % (reason, "旧版本还在，可以继续用。" if old_ok
-                                  else "请到 wow.husen.ca 重新下载安装包再装一次。"))
+                                  else "请到 runelingo.com 重新下载安装包再装一次。"))
 
 
 def main():

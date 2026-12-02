@@ -4,7 +4,7 @@
     python build.py
 产物：
     dist/WoWTranslator/                 程序本体（启动器和翻译进程是同一个 exe）
-    dist/魔兽聊天翻译-安装包.exe          发给朋友的就是这一个文件
+    dist/RuneLingo-Setup.exe             发给朋友的就是这一个文件
 """
 import os
 import shutil
@@ -15,7 +15,7 @@ import zipfile
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DIST, WORK = os.path.join(ROOT, "dist"), os.path.join(ROOT, "build")
 ICON = os.path.join(ROOT, "assets", "icon.ico")
-SETUP_NAME = "魔兽聊天翻译-安装包.exe"
+SETUP_NAME = "RuneLingo-Setup.exe"
 
 
 def run(*args):
@@ -23,7 +23,7 @@ def run(*args):
     subprocess.run(args, check=True, cwd=ROOT)
 
 
-PRODUCT = "ChatBridge Translator"
+PRODUCT = "RuneLingo"
 VERSION_TEMPLATE = """VSVersionInfo(
   ffi=FixedFileInfo(filevers=%(tuple)s, prodvers=%(tuple)s, mask=0x3f, flags=0x0, OS=0x40004,
                     fileType=0x1, subtype=0x0, date=(0, 0)),
@@ -57,7 +57,30 @@ def version_file(name, desc):
     return path
 
 
+BUILDCFG = os.path.join(ROOT, "app", "buildcfg.py")
+
+
 def main():
+    """python build.py                正式版
+    python build.py --test <服务地址> [配置目录名]   测试版：连指定的测试服务，配置放在另一个目录"""
+    original = open(BUILDCFG, encoding="utf-8").read()
+    if "--test" in sys.argv:
+        i = sys.argv.index("--test")
+        endpoint = sys.argv[i + 1]
+        folder = sys.argv[i + 2] if len(sys.argv) > i + 2 else "WoWChatTranslatorTest"
+        with open(BUILDCFG, "w", encoding="utf-8", newline="\n") as f:
+            f.write(original.split('ENDPOINT = ""')[0]
+                    + "ENDPOINT = %r\nCONFIG_DIR = %r\nLABEL = %r\n" % (endpoint, folder, "测试版"))
+    try:
+        build()
+        with open(os.path.join(DIST, "BUILD_KIND.txt"), "w", encoding="utf-8") as f:      # 发布脚本只发正式版
+            f.write("test" if "--test" in sys.argv else "release")
+    finally:
+        with open(BUILDCFG, "w", encoding="utf-8", newline="\n") as f:
+            f.write(original)
+
+
+def build():
     subprocess.run([sys.executable, os.path.join(ROOT, "tools", "make_icon.py")], check=True)
     for d in (DIST, WORK):
         shutil.rmtree(d, ignore_errors=True)
@@ -65,11 +88,13 @@ def main():
     # 1) 程序本体。--noconsole：不弹黑窗口；数据文件：游戏插件和图标
     run(sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--log-level", "WARN",
         "--name", "WoWTranslator", "--noconsole", "--icon", ICON,
-        "--version-file", version_file("WoWTranslator", "ChatBridge Translator"),
+        "--version-file", version_file("WoWTranslator", "RuneLingo"),
         "--paths", os.path.join(ROOT, "app"),
         "--hidden-import", "app", "--hidden-import", "launcher", "--hidden-import", "codec",
-        "--hidden-import", "version", "--hidden-import", "fingerprint",
+        "--hidden-import", "version", "--hidden-import", "fingerprint", "--hidden-import", "diaglog",
         "--hidden-import", "i18n", "--collect-all", "opencc",          # 简体 / 繁体转换（OpenCC 带字典）
+        "--hidden-import", "firstrun", "--hidden-import", "buildcfg",
+        "--add-data", os.path.join(ROOT, "app", "uitext") + os.pathsep + "uitext",     # 各语言的界面文字
         "--add-data", os.path.join(ROOT, "addon", "ChatBridge") + os.pathsep + os.path.join("addon", "ChatBridge"),
         "--add-data", ICON + os.pathsep + "assets",
         "--add-data", ICON.replace("icon.ico", "icon_hant.ico") + os.pathsep + "assets",       # 繁体界面的「譯」图标
@@ -89,10 +114,11 @@ def main():
     # 3) 安装包：单文件，里面带着 payload.zip
     run(sys.executable, "-m", "PyInstaller", "--noconfirm", "--log-level", "WARN",
         "--name", "WoWTranslatorSetup", "--onefile", "--noconsole", "--icon", ICON,
-        "--version-file", version_file("WoWTranslatorSetup", "ChatBridge Translator Setup"),
+        "--version-file", version_file("WoWTranslatorSetup", "RuneLingo Setup"),
         "--paths", os.path.join(ROOT, "app"), "--hidden-import", "version",
         "--hidden-import", "i18n", "--collect-all", "opencc",
         "--add-data", payload + os.pathsep + ".", "--add-data", ICON + os.pathsep + ".",
+        "--add-data", os.path.join(ROOT, "app", "uitext") + os.pathsep + "uitext",     # 安装界面的各语言文字
         "--add-data", ICON.replace("icon.ico", "icon_hant.ico") + os.pathsep + ".",
         "--distpath", DIST, "--workpath", WORK, "--specpath", WORK,
         os.path.join(ROOT, "installer", "setup.py"))

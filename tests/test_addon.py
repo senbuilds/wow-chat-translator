@@ -227,7 +227,7 @@ def main():
     lua.eval("ChatBridge.ToggleSettings")()
     # 第一次装插件：聊天框里说一次要装电脑程序和下载地址；再进世界不重复说
     def site_lines():
-        return sum(b"wow.husen.ca" in bytes(p) for p in lua.eval("printed").values())
+        return sum(b"runelingo.com" in bytes(p) for p in lua.eval("printed").values())
     assert site_lines() == 1, site_lines()
     assert lua.eval("ChatBridgeDB.welcomed") is True      # 记下来了，下次进世界不再说
     lua.eval("ChatBridge.ApplyPreset")(b"team")
@@ -408,8 +408,8 @@ def main():
 
     # 版本号：插件和 toc 一致
     with open(os.path.join(ROOT, "addon", "ChatBridge", "ChatBridge.toc"), encoding="utf-8") as f:
-        assert "## Version: 2.14\n" in f.read()
-    assert lua.eval("ChatBridge.VERSION") == b"2.14"
+        assert "## Version: 2.17\n" in f.read()
+    assert lua.eval("ChatBridge.VERSION") == b"2.17"
 
     # 1) 发话时的链接占位符：新引擎的 |cnIQ4: 颜色写法和老的 |cff…… 都认，编号按出现顺序
     newstyle = "|cnIQ4:|Hitem:19019::::::::70:::::|h[雷霆之怒]|h|r"
@@ -646,7 +646,7 @@ def main():
     lua.eval("ChatBridge.Announce")()
     before = len(seen)
     pump(5.0)
-    assert out(before) == ["@\t2.14\tSenhu"] * 2, out(before)      # 位置发不了，「我在线」照发
+    assert out(before) == ["@\t2.17\tSenhu"] * 2, out(before)      # 位置发不了，「我在线」照发
     lua.execute(b"ChatBridge.PageRect = realPageRect; "
                 b"for _, f in ipairs(frames) do if f.name == 'ChatBridgePanel' then f.l = 210 end end")
     pump(1.0)
@@ -742,12 +742,18 @@ def main():
     lua.execute(b'ChatBridge.ApplyPreset("team")')
     assert lua.eval("ChatBridge.PausedLabel()") is None
 
-    # 翻译页不出屏：按钮在屏幕左边 → 翻译页往右挪；按钮在屏幕底边 → 翻译页摆到按钮上方
+    # 默认（按钮没被拖过）：按钮带着翻译页摆在屏幕正中间——按钮的右下角在「中心往右半个页宽、往上半个页高」
+    lua.execute(b"ChatBridgeDB.buttonBox = nil; ChatBridgeDB.panelBox = { w = 400, h = 200 }; ChatBridge.ResetLayout(); "
+                b"ChatBridgeDB.panelBox = { w = 400, h = 200 }")
+    assert lua.eval("ChatBridgeDB.buttonBox") is None, "放回默认位置后不该留着拖过的位置"
+
+    # 按钮被拖走以后，翻译页不出屏：按钮在屏幕左边 → 翻译页往右挪；按钮在屏幕底边 → 翻译页摆到按钮上方
     lua.execute(b"ChatBridgeDB.panelBox = { w = 400, h = 200 }")
     for left, top, dx, above in ((600, 700, 0, False), (10, 700, 326, False), (600, 120, 0, True), (10, 120, 326, True)):
-        lua.execute(("for _, f in ipairs(frames) do if f.name == 'ChatBridgePageButton' then "
+        lua.execute(("ChatBridgeDB.buttonBox = { x = %d, y = %d }; "
+                     "for _, f in ipairs(frames) do if f.name == 'ChatBridgePageButton' then "
                      "f.l, f.t, f.w, f.h = %d, %d, 64, 20 end end; UIParent.h = 768; "
-                     "ChatBridge.Replace({ w = 400, h = 200 })" % (left, top)).encode())
+                     "ChatBridge.Replace({ w = 400, h = 200 })" % (left, top, left, top)).encode())
         got = (lua.eval("ChatBridge.panelPlaced.dx"), lua.eval("ChatBridge.panelPlaced.above"))
         assert got == (dx, above), ((left, top), got)
 

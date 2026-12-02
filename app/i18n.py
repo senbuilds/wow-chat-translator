@@ -14,6 +14,7 @@
 import ctypes
 import os
 import re
+import sys
 
 _mode = "hans"
 # 翻译页（tk.Text）里带这个标签的片段是聊天内容，Text.insert 的钩子不转换它。只是个记号，不用配样式。
@@ -72,7 +73,8 @@ def set_mode(setting):
 
 
 def mode():
-    return _mode
+    """简繁：只对中文界面有意义；界面是其他语言时一律当简体（不改链接、不带台湾用语）。"""
+    return _mode if _ui == "zh" else "hans"
 
 
 _phrase_re = None
@@ -128,11 +130,113 @@ def to_hant(text):
     return res
 
 
+# ---------------------------------------------------------------------------
+# 2.0：界面语言。代码里的界面文字一律写简体中文；界面语言不是中文时，在 Tk 这一层按对照表换成那种语言
+# （对照表在 uitext/<语言>.json：简体原文 -> 译文；带 %s / %d / {} 的句子按模板匹配）。
+# 中文界面还是上面那套简体 / 繁体。
+# ---------------------------------------------------------------------------
+_ui = "zh"
+_table = {}            # 原文 -> 译文
+_patterns = []         # [(正则, 译文模板)]：带占位符的句子
+_missing = set()
+_PLACEHOLDER = re.compile(r"%(?:\.\d+)?[sdf]|%\([a-z_]+\)[sd]|\{[^{}]*\}")
+UI_DIR = os.path.join(getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.abspath(__file__)), "uitext")
+
+
+def set_ui(lang):
+    """界面语言（zh / en / ko / de / fr / es / pt / it / ru）。没有对照表的语言退回英语，再不行就中文。"""
+    global _ui, _table, _patterns
+    _table, _patterns = {}, []
+    if lang == "zh" or not lang:
+        _ui = "zh"
+        return _ui
+    import json
+    table = {}
+    for name in ("en", lang):                       # 先垫英语：这种语言里漏翻的句子显示英语，不显示中文
+        try:
+            with open(os.path.join(UI_DIR, name + ".json"), encoding="utf-8") as f:
+                table.update({k: v for k, v in json.load(f).items() if isinstance(v, str) and v})
+        except (OSError, ValueError):
+            pass
+    if not table:
+        _ui = "zh"
+        return _ui
+    for k, v in list(table.items()):                # 句子前后带空格 / 换行的：去掉空白的那份也认
+        table.setdefault(k.strip(), v.strip())
+    _ui, _table = lang, table
+    for src, dst in table.items():
+        if src != src.strip():
+            continue
+        marks = _PLACEHOLDER.findall(src)
+        if marks and len(marks) == len(_PLACEHOLDER.findall(dst)):
+            pat = "^" + "(.*?)".join(re.escape(part) for part in _PLACEHOLDER.split(src)) + "$"
+            _patterns.append((re.compile(pat, re.S), dst))
+    _patterns.sort(key=lambda p: -len(p[0].pattern))    # 长的（更具体的）先试
+    return _ui
+
+
+def ui():
+    return _ui
+
+
+def _lookup(text):
+    hit = _table.get(text)
+    if hit is not None:
+        return hit
+    core = text.strip()
+    if core != text and core in _table:                 # 前后带空格、换行的：只换中间
+        return text.replace(core, _table[core])
+    for pat, dst in _patterns:
+        m = pat.match(core)
+        if m:
+            parts = [_table.get(g) or _lookup(g) or g if g.strip() else g for g in m.groups()]   # 填进去的部分（语言名、原因、整句）也翻
+            out, n = [], 0
+            for piece in re.split("(%s)" % _PLACEHOLDER.pattern, dst):
+                if _PLACEHOLDER.fullmatch(piece or "") and n < len(parts):
+                    out.append(parts[n])
+                    n += 1
+                else:
+                    out.append(piece)
+            return text.replace(core, "".join(out))
+    return None
+
+
 def t(text):
-    """界面文字：繁体模式下转繁体，否则原样。"""
-    if _mode != "hant" or not isinstance(text, str):
+    """界面文字：中文界面下繁体模式转繁体；其他界面语言查对照表（查不到的原样，并记下来方便补）。"""
+    if not isinstance(text, str) or not text:
+        return text
+    if _ui != "zh":
+        if not _CJK.search(text):
+            return text
+        hit = _lookup(text)
+        if hit is None:
+            if "\n" in text.strip():                   # 多行：一行一行查
+                lines = [(_lookup(line) or line) if _CJK.search(line) else line for line in text.split("\n")]
+                hit = "\n".join(lines)
+            else:
+                hit = text
+        if _CJK.search(hit) and text not in _missing:
+            _missing.add(text)
+            log = os.environ.get("WOWTR_I18N_LOG")
+            if log:
+                try:
+                    with open(log, "a", encoding="utf-8") as f:
+                        f.write(text.replace("\n", "\\n") + "\n")
+                except OSError:
+                    pass
+        return hit
+    if _mode != "hant":
         return text
     return to_hant(text)
+
+
+def tr(text):
+    """拼进别的句子里的小词（频道名）：界面不是中文时先换好；中文界面原样，交给 Tk 那一层统一处理。"""
+    return t(text) if _ui != "zh" else text
+
+
+def _active():
+    return _mode == "hant" or _ui != "zh"
 
 
 def glyph(text):
@@ -156,9 +260,9 @@ def to_hans(text):
 
 
 def site(path=""):
-    """官网链接：繁体模式下指向 /hant/ 下的同一页。path 以 / 开头，比如 /guide/install.html。"""
-    base = "https://wow.husen.ca"
-    if _mode == "hant":
+    """官网链接（runelingo.com）：繁体模式下指向 /hant/ 下的同一页。path 以 / 开头，比如 /guide/install.html。"""
+    base = "https://runelingo.com"
+    if mode() == "hant":
         return base + "/hant" + (path or "/")
     return base + (path or "/")
 
@@ -173,7 +277,7 @@ def install_tk_hook():
     orig_options = tkinter.Misc._options
 
     def _options(self, cnf, kw=None):
-        if _mode == "hant":
+        if _active():
             def fix(d):
                 if isinstance(d, dict):
                     for key in ("text", "label"):
@@ -199,7 +303,7 @@ def install_tk_hook():
         return RAW_TAG in (tags or ())
 
     def insert(self, index, chars, *args):
-        if _mode == "hant":
+        if _active():
             # Tk 的参数是「文字, 标签, 文字, 标签…」交替；最后一段文字可以不带标签
             parts = [chars] + list(args)
             for i in range(0, len(parts), 2):

@@ -10,21 +10,28 @@
 ChatBridge = {}
 local CB = ChatBridge
 
-CB.VERSION = "2.14"
+CB.VERSION = "2.17"
 CB.COLS, CB.ROWS, CB.CELL, CB.HEADER = 64, 8, 4, 8
 CB.MAX_PAYLOAD = math.floor((CB.COLS * CB.ROWS - CB.HEADER) * 6 / 8) - 5
 CB.HOLD = 0.25          -- 每条消息的色块显示秒数
 CB.MAX_QUEUE = 30
 
 local floor, strbyte = math.floor, string.byte
-local PREFIX = "|cff66ccffChatBridge|r "
+local PREFIX = "|cff66ccffRuneLingo|r "
 
 -- 简体 / 繁体：ChatBridge_Lang.lua 由电脑上的启动器写（"hans" / "hant"，跟程序里的选择一致）；
 -- 没写过（比如只从 CurseForge 装了插件）就看游戏客户端语言，台服繁体客户端（zhTW）用繁体。
 -- 繁体文字来自 ChatBridge_Hant.lua（tools/gen_addon_hant.py 生成）。
 CB.hant = (ChatBridgeLang == "hant") or (ChatBridgeLang == nil and GetLocale ~= nil and GetLocale() == "zhTW")
 local HANT = ChatBridge_HANT or {}
+-- 2.0：界面语言不是中文时（启动器把 ChatBridgeLang 写成 "en"、"ru" ……），查 ChatBridge_Locales.lua 里那种语言的对照表
+-- 启动器没写过语言（只从 CurseForge 装了插件）时，按游戏客户端的语言选；简体 / 繁体客户端仍走中文
+local CLIENT_LANG = { enUS = "en", enGB = "en", koKR = "ko", deDE = "de", frFR = "fr", esES = "es", esMX = "es",
+                      ptBR = "pt", ptPT = "pt", itIT = "it", ruRU = "ru" }
+local WANT = ChatBridgeLang or (GetLocale ~= nil and CLIENT_LANG[GetLocale()]) or nil
+local LOCALE = ChatBridge_LOCALES and WANT and ChatBridge_LOCALES[WANT] or nil
 local function L(s)
+    if LOCALE then return LOCALE[s] or s end
     if CB.hant then return HANT[s] or s end
     return s
 end
@@ -692,13 +699,24 @@ local function refreshButton()
     if not pageButton then return end
     local on = panel:IsShown()
     local paused = CB.PausedLabel()
+    -- 样子跟聊天框的标签页走：黑色半透明底；选中是金字、底下一条金线；没选中是灰白字
+    local function fit()
+        local w = pageButton.label.GetStringWidth and pageButton.label:GetStringWidth()
+        if type(w) == "number" and w > 0 then pageButton:SetWidth(math.max(52, w + 22)) end
+    end
     if paused then
-        pageButton.label:SetText(paused)                   -- 关着 / 没选频道：按钮变暗红，写明原因
-        pageButton.bg:SetColorTexture(0.42, 0.12, 0.10, 0.9)
+        pageButton.label:SetText(paused)                   -- 关着 / 没选频道：字变红，写明原因
+        pageButton.label:SetTextColor(1, 0.35, 0.30)
+        pageButton.bg:SetColorTexture(0, 0, 0, 0.55)
+        pageButton.line:Hide()
+        fit()
         return
     end
     pageButton.label:SetText(on and L("翻译") or (unread > 0 and (L("翻译 ") .. unread) or L("翻译")))
-    pageButton.bg:SetColorTexture(on and 0.16 or 0.05, on and 0.42 or 0.06, on and 0.62 or 0.08, 0.9)
+    if on or unread > 0 then pageButton.label:SetTextColor(1, 0.82, 0) else pageButton.label:SetTextColor(0.80, 0.80, 0.80) end
+    pageButton.bg:SetColorTexture(0, 0, 0, on and 0.65 or 0.40)
+    if on then pageButton.line:Show() else pageButton.line:Hide() end
+    fit()
 end
 CB.RefreshButton = refreshButton
 
@@ -758,7 +776,7 @@ local function placePanel()
     end
     panel:ClearAllPoints()
     panel:SetSize(w, h)
-    -- 平时翻译页的右上角贴在按钮正下方。按钮被拖到屏幕左边 / 底边时，照这样摆翻译页会有一部分出屏
+    -- 翻译页的右上角贴在按钮正下方。按钮被拖到屏幕左边 / 底边时，照这样摆翻译页会有一部分出屏
     -- （连左下角的缩放角标都够不着）：左边不够就往右挪，下面不够、上面更宽敞就改成摆在按钮上方。
     local dx, above = 0, false
     local bl, bt, bw, bh = pageButton:GetLeft(), pageButton:GetTop(), pageButton:GetWidth(), pageButton:GetHeight()
@@ -785,14 +803,26 @@ local function savePanel()
     placePanel()
 end
 
+-- 翻译页默认多大（没拖过大小时）：和主聊天框一样大
+local function defaultPanelSize()
+    local w, h = ChatFrame1:GetWidth(), ChatFrame1:GetHeight()
+    if not (type(w) == "number" and type(h) == "number" and w > 50 and h > 50) then w, h = 430, 200 end
+    return w + 6, h + 6
+end
+
 local function placeButton()
     pageButton:ClearAllPoints()
     local box = ChatBridgeDB.buttonBox
     if box and box.x and box.y then
         pageButton:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", box.x, box.y)
-    else
-        pageButton:SetPoint("BOTTOMRIGHT", ChatFrame1, "TOPRIGHT", 3, 6)
+        return
     end
+    -- 第一次出现（还没拖过）：按钮带着翻译页摆在屏幕正中间，一眼就能看到；之后拖到哪就记在哪。
+    -- 翻译页挂在按钮右下方，所以按钮放在「屏幕中心往右半个页宽、往上半个页高」的位置，整个页面正好居中。
+    local size = ChatBridgeDB.panelBox
+    local w, h = size and size.w, size and size.h
+    if not (w and h) then w, h = defaultPanelSize() end
+    pageButton:SetPoint("BOTTOMRIGHT", UIParent, "CENTER", w / 2, h / 2)
 end
 
 -- 测试用：按给定大小把翻译页重新摆一次
@@ -812,6 +842,10 @@ end
 
 local function buildPage()
     if CB.pageBuilt or not ChatFrame1 then return end
+    if ChatBridgeDB.layoutVer ~= 3 then
+        -- 2.17 起第一次出现时摆在屏幕正中间：以前记的位置清掉一次，之后拖到哪照常记住
+        ChatBridgeDB.buttonBox, ChatBridgeDB.layoutVer = nil, 3
+    end
     -- 上次建到一半出错留下的半成品：藏起来重新建。以前只看 panel 在不在，半成品也算「建过了」，
     -- 这次登录就一直没有「翻译」按钮。
     if panel then pcall(panel.Hide, panel) end
@@ -828,14 +862,14 @@ local function buildPage()
 
     local bg = panel:CreateTexture(nil, "BACKGROUND")
     bg:SetAllPoints(panel)
-    bg:SetColorTexture(0.04, 0.05, 0.07, 0.55)        -- 半透明：能透出后面的游戏画面
+    bg:SetColorTexture(0, 0, 0, 0.55)                 -- 半透明的黑：和游戏聊天框的底一个样，能透出后面的画面
 
     -- 底部一条：左下角是缩放角标，右边是「用量」
     local bar = panel:CreateTexture(nil, "BORDER")
     bar:SetPoint("BOTTOMLEFT")
     bar:SetPoint("BOTTOMRIGHT")
     bar:SetHeight(GRIP)
-    bar:SetColorTexture(0.10, 0.12, 0.16, 1)        -- 不透明：小程序用同色遮片盖住提示
+    bar:SetColorTexture(0.07, 0.06, 0.05, 1)        -- 不透明：小程序用同色遮片盖住提示（app.py 的 GAME_BAR 要跟着改）
     local note = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     note:SetPoint("LEFT", bar, "LEFT", 20, 0)
     note:SetPoint("RIGHT", bar, "RIGHT", -46, 0)
@@ -843,7 +877,7 @@ local function buildPage()
     note:SetWordWrap(false)
     -- 这句提示一直画着，但翻译程序开着时会被它的同色遮片盖住，所以只有程序没开时才看得见
     -- 从 CurseForge 只装了插件的人也要看得懂：没装程序就去官网下载（只给地址，不提钱）
-    note:SetText(L("没开翻译程序？下载 wow.husen.ca"))
+    note:SetText(L("没开翻译程序？下载 runelingo.com"))
 
     -- 中间的提示卡：比底条那句显眼。还没收到过聊天时才显示（之后页面上有译文，卡就收起来）。
     -- 位置通过翻译页矩形一起发给小程序：程序开着时它在同一位置盖一张同色的卡，写「已连上，等待聊天」，
@@ -854,7 +888,7 @@ local function buildPage()
     card:SetHeight(52)
     local cardBg = card:CreateTexture(nil, "BACKGROUND")
     cardBg:SetAllPoints(card)
-    cardBg:SetColorTexture(0.10, 0.12, 0.16, 1)
+    cardBg:SetColorTexture(0.07, 0.06, 0.05, 1)
     local cardTitle = card:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     cardTitle:SetPoint("TOP", card, "TOP", 0, -9)
     cardTitle:SetText(L("翻译程序没开？"))
@@ -863,7 +897,7 @@ local function buildPage()
     cardText:SetPoint("LEFT", card, "LEFT", 8, 0)
     cardText:SetPoint("RIGHT", card, "RIGHT", -8, 0)
     -- 游戏不在前台（切出去打字）时程序会把遮片藏起来，这张卡就露出来了：别说死「没开」
-    cardText:SetText(L("开着的话切回游戏就会显示；还没装去 wow.husen.ca 下载"))
+    cardText:SetText(L("开着的话切回游戏就会显示；还没装去 runelingo.com 下载"))
     CB.card = card
 
     -- 滚轮翻看之前的译文（译文由小程序显示，这里把滚动转给它）
@@ -892,7 +926,7 @@ local function buildPage()
             local dot = grip:CreateTexture(nil, "OVERLAY")
             dot:SetSize(3, 3)
             dot:SetPoint("BOTTOMLEFT", 2 + col * 4, 2 + row * 4)
-            dot:SetColorTexture(0.75, 0.80, 0.90, 1)
+            dot:SetColorTexture(0.85, 0.72, 0.35, 1)
         end
     end
     grip:SetScript("OnMouseDown", function()
@@ -920,7 +954,7 @@ local function buildPage()
 
     pageButton = CreateFrame("Button", "ChatBridgePageButton", UIParent)
     pageButton:SetFrameStrata("MEDIUM")
-    pageButton:SetSize(64, 20)
+    pageButton:SetSize(56, 22)
     pageButton:SetClampedToScreen(true)
     pageButton:SetMovable(true)
     pageButton:RegisterForDrag("LeftButton")
@@ -938,8 +972,13 @@ local function buildPage()
     end)
     pageButton.bg = pageButton:CreateTexture(nil, "BACKGROUND")
     pageButton.bg:SetAllPoints(pageButton)
-    pageButton.label = pageButton:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    pageButton.label:SetPoint("CENTER")
+    pageButton.line = pageButton:CreateTexture(nil, "BORDER")     -- 选中时底下那条金线
+    pageButton.line:SetPoint("BOTTOMLEFT", 3, 0)
+    pageButton.line:SetPoint("BOTTOMRIGHT", -3, 0)
+    pageButton.line:SetHeight(2)
+    pageButton.line:SetColorTexture(1, 0.82, 0, 0.9)
+    pageButton.label = pageButton:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    pageButton.label:SetPoint("CENTER", 0, 1)
     pageButton:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     pageButton:SetScript("OnClick", function(_, mouseButton)
         if mouseButton == "RightButton" then CB.ToggleSettings() else CB.TogglePage() end
@@ -1153,7 +1192,7 @@ events:SetScript("OnEvent", function(_, event, ...)
         end
         if not ChatBridgeDB.welcomed then        -- 第一次装：说清楚还要一个电脑程序（CurseForge 上只有插件）
             ChatBridgeDB.welcomed = true
-            print(PREFIX .. L("这个插件要配合电脑上的免费翻译程序使用（Windows）。还没装的话去 wow.husen.ca 下载，打开后点「启动」。"))
+            print(PREFIX .. L("这个插件要配合电脑上的免费翻译程序使用（Windows）。还没装的话去 runelingo.com 下载，打开后点「启动」。"))
         end
     elseif event == "LOADING_SCREEN_DISABLED" then
         CB.Announce()
@@ -1182,6 +1221,8 @@ local function onOff(b) return b and L("|cff00ff00开|r") or L("|cffff4040关|r"
 
 SLASH_CHATBRIDGE1 = "/cb"
 SLASH_CHATBRIDGE2 = "/chatbridge"
+SLASH_CHATBRIDGE3 = "/rl"            -- 2.0 改名 RuneLingo：新命令，老命令照旧能用
+SLASH_CHATBRIDGE4 = "/runelingo"
 SlashCmdList.CHATBRIDGE = function(msg)
     msg = (msg or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
     if msg == "test" then
@@ -1228,6 +1269,6 @@ SlashCmdList.CHATBRIDGE = function(msg)
             .. L("（右键聊天框上的「翻译」按钮可以改）"))
         print(PREFIX .. L("发消息: 聊天框里打中文，按 Ctrl+T（或末尾打 ;;），等一下再 Ctrl+V、回车。"))
         print(PREFIX .. L("命令: /cb config | /cb usage | /cb account | /cb page | /cb reset | /cb team | /cb all | /cb test | /cb on | /cb off"))
-        print(PREFIX .. L("翻译由电脑上的免费程序完成，下载：wow.husen.ca"))
+        print(PREFIX .. L("翻译由电脑上的免费程序完成，下载：runelingo.com"))
     end
 end

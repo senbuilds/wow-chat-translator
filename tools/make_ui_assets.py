@@ -37,7 +37,16 @@ def hero(scale):
         px.line([(0, y), (w, y)], fill=tuple(int(top[i] + (bottom[i] - top[i]) * t) for i in range(3)) + (255,))
     im = Image.alpha_composite(im, radial((w, h), w * 0.85, h * 0.10, w * 0.75, h * 1.0, (0xaa, 0x24, 0x09), 0.55))
     im = Image.alpha_composite(im, radial((w, h), 0, h, w * 0.6, h * 0.85, (0xed, 0xaf, 0x00), 0.14))
-    return im.convert("RGB")
+    # 底下三分之一渐隐到窗口底色：横幅下面接着状态条和卡片，不能在左边留一条硬边
+    im = im.convert("RGB")
+    bg = Image.new("RGB", (w, h), (0x17, 0x0e, 0x09))
+    mask = Image.new("L", (w, h), 0)
+    md = ImageDraw.Draw(mask)
+    start = int(h * 0.62)
+    for y in range(start, h):
+        t = (y - start) / max(1, h - 1 - start)
+        md.line([(0, y), (w, y)], fill=int(255 * t * t * (3 - 2 * t)))       # 平滑过渡
+    return Image.composite(bg, im, mask)
 
 
 def main():
