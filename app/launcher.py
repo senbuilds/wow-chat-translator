@@ -217,27 +217,36 @@ def addon_dir(game_dir, flavor):
 
 
 def disabled_characters(game_dir, flavor):
-    """哪些角色把 ChatBridge 关了（游戏退出时写的 WTF/Account/<账号>/<服>/<角色>/AddOns.txt 里 ChatBridge: disabled）。
-    返回角色名列表（文件夹名）。读不到就返回空。"""
-    found = []
+    """最近玩过的那个角色是不是把插件关了（游戏退出时写的 WTF/Account/<账号>/<服>/<角色>/AddOns.txt 里
+    ChatBridge: disabled）。关了就返回 [角色名]，否则返回空。
+
+    只看「AddOns.txt 最新」的那一个角色：电脑上别的账号、别的角色关没关插件，和现在玩的这个无关。
+    以前把所有账号的所有角色都算上，结果有人国服账号的角色没启用，登的是美服账号，程序却一直提示他去启用。"""
+    latest = None                       # (修改时间, 角色名, 是不是关了)
     base = os.path.join(game_dir or "", flavor or "", "WTF", "Account")
     try:
         for account in os.listdir(base):
-            for realm in os.listdir(os.path.join(base, account)):
-                rdir = os.path.join(base, account, realm)
+            adir = os.path.join(base, account)
+            if not os.path.isdir(adir):
+                continue
+            for realm in os.listdir(adir):
+                rdir = os.path.join(adir, realm)
                 if not os.path.isdir(rdir) or realm == "SavedVariables":
                     continue
                 for char in os.listdir(rdir):
                     path = os.path.join(rdir, char, "AddOns.txt")
                     try:
+                        when = os.path.getmtime(path)
+                        if latest is not None and when <= latest[0]:
+                            continue
                         with open(path, encoding="utf-8", errors="replace") as f:
-                            if any(line.strip().lower() == ADDON.lower() + ": disabled" for line in f):
-                                found.append(char)
+                            off = any(line.strip().lower() == ADDON.lower() + ": disabled" for line in f)
+                        latest = (when, char, off)
                     except OSError:
                         pass
     except OSError:
         pass
-    return sorted(set(found))
+    return [latest[1]] if latest and latest[2] else []
 
 
 def version_key(v):
@@ -518,8 +527,8 @@ def running_flavor(game_exe):
 def link_diagnosis(st, game_dir, flavor, installed_at, off_chars):
     """找到了游戏窗口、但没收到插件信号时，最可能的原因。按把握从大到小判断，返回 (代号, 给用户看的一句话)。
     st：翻译进程写的状态（app.Overlay._write_status）；installed_at：插件装进游戏的时间；off_chars：把插件关掉的角色。
-    代号：min 游戏最小化 / flavor 开的不是装了插件的那个游戏 / restart 游戏比插件先开 / disabled 角色没启用 /
-    covered 色块被挡或颜色被改 / black 抓到黑屏 / enter 其余情况（多半还没进入游戏世界）。"""
+    代号：min 游戏最小化 / flavor 开的不是装了插件的那个游戏 / restart 游戏比插件先开 /
+    covered 色块被挡或颜色被改 / black 抓到黑屏 / disabled 最近玩的角色没启用 / enter 其余情况（多半还没进入游戏世界）。"""
     if st.get("minimized"):
         return "min", "游戏窗口最小化了，这时读不到插件的信号。切回游戏就会接上。"
     run_dir, run_flavor = running_flavor(st.get("game_exe"))
@@ -530,15 +539,15 @@ def link_diagnosis(st, game_dir, flavor, installed_at, off_chars):
     started = st.get("game_started")
     if installed_at and started and installed_at > started + 5:
         return "restart", "游戏是在安装插件之前打开的，插件还没有加载。请完全退出游戏，再重新打开。"
-    if off_chars:
-        return "disabled", ("角色 %s 没有启用插件：在角色选择界面点左下角的「插件」，勾选 RuneLingo，再进入游戏。"
-                            % ("、" if i18n.ui() == "zh" else ", ").join(off_chars[:3]))
     hint, lasted = st.get("hint"), st.get("hint_for") or 0
     if (st.get("partial") or 0) >= 2:                  # 色块的识别标记出现过两次以上，但内容一直读不出来
         return "covered", ("插件的信号被挡住了：请移开盖在游戏窗口左上角的东西（其他窗口、帧数显示、录屏工具），"
                            "并关闭画面滤镜和 HDR。")
     if hint == "black" and lasted >= 5:
         return "black", "读到的游戏画面是黑的。如果已经进入游戏世界，请在游戏的图形设置里把显示模式改成「窗口化（全屏）」。"
+    if off_chars:
+        return "disabled", ("角色「%s」上次退出游戏时没有启用插件。如果现在玩的是这个角色：在角色选择界面点左下角的「插件」，勾选 RuneLingo，再进入游戏。"
+                            % ("、" if i18n.ui() == "zh" else ", ").join(off_chars[:3]))
     return "enter", "选好角色、进入游戏世界后，几秒内就会接上。已经在游戏世界里的话，请在角色选择界面的「插件」里确认 RuneLingo 已勾选。"
 
 

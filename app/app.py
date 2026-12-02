@@ -360,7 +360,64 @@ class BITMAPINFOHEADER(ctypes.Structure):
                 ("biClrUsed", wt.DWORD), ("biClrImportant", wt.DWORD)]
 
 
-def find_wow_window():
+def window_dpi(hwnd):
+    """窗口的 DPI，以及它怎么对待系统缩放（0 = 不管缩放，系统会把整个画面放大；1 = 跟主屏；2 = 跟所在的屏）。
+    查不到就是 (0, -1)。只问系统这个窗口的显示属性。"""
+    try:
+        dpi = int(user32.GetDpiForWindow(wt.HWND(hwnd)))
+        user32.GetWindowDpiAwarenessContext.restype = ctypes.c_void_p
+        ctx = user32.GetWindowDpiAwarenessContext(wt.HWND(hwnd))
+        aware = int(user32.GetAwarenessFromDpiAwarenessContext(ctypes.c_void_p(ctx)))
+        return dpi, aware
+    except Exception:
+        return 0, -1
+
+
+# 色块按「一格 4x4 个屏幕像素」画。游戏如果被系统整体放大了（游戏程序的兼容性设置里把高 DPI 缩放交给了「系统」，
+# 或者窗口比游戏渲染的分辨率大），屏幕上的一格就不是 4 个像素。1 倍读不出来时按这些倍数再试，读到了就记住。
+SCALES = (1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 3.0, 0.75)
+GRAB_SCALE = 3                  # 抓图范围 = 色块的 3 倍，够最大的倍数用
+
+
+def scaled_pixel(pixel, scale, width, height):
+    """把「色块坐标」换成「放大后的屏幕坐标」再取色。scale = 1 时和原来一模一样。"""
+    if scale == 1.0:
+        return pixel
+    return lambda x, y: pixel(min(width - 1, int(x * scale)), min(height - 1, int(y * scale)))
+
+
+def decode_any(pixel, width, height, first=1.0, others=True):
+    """先按 first 倍读；读不出来、并且 others 为真时，把其余倍数挨个试一遍。返回 (帧, 倍数)；都读不出就是 (None, first)。"""
+    for s in (first,) + (tuple(x for x in SCALES if x != first) if others else ()):
+        try:
+            frame = codec.decode(scaled_pixel(pixel, s, width, height))
+        except Exception:
+            frame = None
+        if frame:
+            return frame, s
+    return None, first
+
+
+def pick_window(candidates, current, rotate):
+    """同时开着几个游戏窗口时用哪个。current 还在就继续用它；rotate（这个窗口一直读不到色块）时换下一个，轮着试。"""
+    if not candidates:
+        return None
+    if current not in candidates:
+        return candidates[0]
+    if rotate and len(candidates) > 1:
+        return candidates[(candidates.index(current) + 1) % len(candidates)]
+    return current
+
+
+def scale_dock(dock, scale):
+    """插件报的翻译页位置是按游戏自己的像素算的；画面被整体放大了多少倍，这些数就跟着乘多少倍。"""
+    if not dock or scale == 1.0:
+        return dock
+    return [dock[0]] + [int(round(n * scale)) for n in dock[1:]]
+
+
+def find_wow_windows():
+    """所有看起来是游戏的窗口，正在前台的排最前。"""
     found = []
 
     @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
@@ -382,6 +439,13 @@ def find_wow_window():
         return True
 
     user32.EnumWindows(each, 0)
+    front = user32.GetForegroundWindow()
+    found.sort(key=lambda h: h != front)
+    return found
+
+
+def find_wow_window():
+    found = find_wow_windows()
     return found[0] if found else None
 
 
@@ -467,9 +531,10 @@ class CaptureThread(threading.Thread):
         # 色块每条消息只显示 0.25 秒（心跳 20 秒一次），「标记在、内容读不出」只会一闪而过：
         # 所以每一帧都看，记下一共见到过几次（两秒内算同一次），而不是看它持续多久
         self.partial, self._partial_at = 0, 0.0
+        self.scale = 1.0        # 屏幕上的色块是原始大小的几倍（见 SCALES）
 
     def run(self):
-        grabber = Grabber(codec.WIDTH, codec.HEIGHT)
+        grabber = Grabber(codec.WIDTH * GRAB_SCALE, codec.HEIGHT * GRAB_SCALE)
         last, last_search = None, 0.0
         # 漏读提醒只该在「游戏一直在前台却读不到」时出（多半是左上角被录屏小窗之类盖住）。切出去再回来也会漏，
         # 但那不算：所以记下游戏从什么时候起一直在前台（front_since）和上一次读到色块的时间（last_ok），
@@ -485,20 +550,28 @@ class CaptureThread(threading.Thread):
                 front_since = front_since or tick      # 调试模式没有真游戏窗口，当成一直在前台
             else:
                 now = time.time()
-                if (self.hwnd is None or not user32.IsWindow(self.hwnd)) and now - last_search > 2:
+                alive = bool(self.hwnd and user32.IsWindow(self.hwnd))
+                # 插件平时每 20 秒才发一次心跳，色块每次只亮 0.25 秒：45 秒没读到才算「这个窗口读不到」，
+                # 并且每个窗口至少守 25 秒（够等到一次心跳）再换，不然永远碰不上
+                silent = not last_ok or tick - last_ok > 45
+                if (not alive and now - last_search > 2) or (alive and silent and now - last_search > 25):
                     last_search = now
-                    self.hwnd = find_wow_window()
-                    self.game_exe, self.game_started = window_process(self.hwnd) if self.hwnd else (None, None)
-                    if self.hwnd:
-                        rect = wt.RECT()
-                        user32.GetClientRect(self.hwnd, ctypes.byref(rect))
-                        # 只记版本文件夹名（_forever_ 这种），不记完整路径
-                        diaglog.change("win", found=True, w=rect.right, h=rect.bottom,
-                                       full=bool(rect.right >= user32.GetSystemMetrics(0) and rect.bottom >= user32.GetSystemMetrics(1)),
-                                       flavor=os.path.basename(os.path.dirname(self.game_exe or ""))[:20],
-                                       up=int(now - self.game_started) if self.game_started else -1)
-                    else:
-                        diaglog.change("win", found=False)
+                    # 同时开着几个游戏窗口（比如两个客户端）时，色块只在其中一个上：读不到就换下一个试
+                    chosen = pick_window(find_wow_windows(), self.hwnd if alive else None, silent)
+                    if chosen != self.hwnd or not alive:
+                        self.hwnd, self.scale = chosen, 1.0
+                        self.game_exe, self.game_started = window_process(self.hwnd) if self.hwnd else (None, None)
+                        if self.hwnd:
+                            rect = wt.RECT()
+                            user32.GetClientRect(self.hwnd, ctypes.byref(rect))
+                            dpi, aware = window_dpi(self.hwnd)
+                            # 只记版本文件夹名（_forever_ 这种），不记完整路径
+                            diaglog.change("win", found=True, w=rect.right, h=rect.bottom,
+                                           full=bool(rect.right >= user32.GetSystemMetrics(0) and rect.bottom >= user32.GetSystemMetrics(1)),
+                                           flavor=os.path.basename(os.path.dirname(self.game_exe or ""))[:20],
+                                           up=int(now - self.game_started) if self.game_started else -1, dpi=dpi, aware=aware)
+                        else:
+                            diaglog.change("win", found=False)
                 self.window_ok = bool(self.hwnd and user32.IsWindow(self.hwnd))
                 self.minimized = bool(self.window_ok and user32.IsIconic(self.hwnd))
                 if self.window_ok:
@@ -516,7 +589,12 @@ class CaptureThread(threading.Thread):
             self.origin = (x, y)
             try:
                 grabber.grab(x, y)
-                frame = codec.decode(grabber.pixel)
+                # 平时只按已经认准的倍数读；一秒以上没读到，才把其他倍数也试一遍
+                frame, scale = decode_any(grabber.pixel, grabber.w, grabber.h, self.scale,
+                                          others=not last_ok or tick - last_ok > 1.0)
+                if frame and scale != self.scale:
+                    self.scale = scale
+                    diaglog.note("scale", v=str(scale))
             except Exception:
                 frame = None
             if frame and frame != last:
@@ -538,7 +616,7 @@ class CaptureThread(threading.Thread):
                     self._lost_said = True                       # 心跳 20 秒一次：一分钟没读到就是断了
                     diaglog.note("signal", ok=False)
                 try:
-                    hint = capture_hint(grabber.pixel)
+                    hint = capture_hint(scaled_pixel(grabber.pixel, self.scale, grabber.w, grabber.h))
                 except Exception:
                     hint = None
                 if hint == "partial":
@@ -1430,19 +1508,20 @@ class Overlay:
             want = None
             if self.dock and self.dock[0] and origin and self._game_in_front():
                 pad = int(self.cfg.get("dock_inset", 2))
-                _, x, y, w, h = self.dock[:5]
+                dock = scale_dock(self.dock, getattr(self.capture, "scale", 1.0))
+                _, x, y, w, h = dock[:5]
                 width, content = max(40, w - 2 * pad), max(30, h - 2 * pad)
                 height, cover = content, None
-                if len(self.dock) >= 7 and self.dock[6] > 0:
-                    bar_top, bar_h = self.dock[5], self.dock[6]
+                if len(dock) >= 7 and dock[6] > 0:
+                    bar_top, bar_h = dock[5], dock[6]
                     k = bar_h / 16.0                 # 插件底条高 16 个界面单位
                     left, right = int(round(18 * k)), w - int(round(46 * k))   # 避开左边缩放角标和右边「用量」
                     height = bar_top + bar_h - pad
                     if right > left:
                         cover = (left - pad, bar_top - pad, right - left, bar_h)
                 card = None
-                if len(self.dock) >= 11 and self.dock[9] > 0 and self.dock[10] > 0:
-                    card = (self.dock[7] - pad, self.dock[8] - pad, self.dock[9], self.dock[10])
+                if len(dock) >= 11 and dock[9] > 0 and dock[10] > 0:
+                    card = (dock[7] - pad, dock[8] - pad, dock[9], dock[10])
                 if card and not card_wanted(self.other_chat_at, time.monotonic()):
                     card = None
                 # 用量页：等待卡不能盖在用量数字上。但插件自己那张「翻译程序没开？」还在底下、会透出来，
@@ -2158,7 +2237,7 @@ class Overlay:
                   # 下面几项只留在本机，给启动器判断「为什么还没连上」
                   game_exe=getattr(cap, "game_exe", None), game_started=getattr(cap, "game_started", None),
                   minimized=bool(getattr(cap, "minimized", False)), hint=getattr(cap, "hint", None),
-                  partial=int(getattr(cap, "partial", 0)),
+                  partial=int(getattr(cap, "partial", 0)), scale=float(getattr(cap, "scale", 1.0)),
                   hint_for=int(time.time() - cap.hint_since) if getattr(cap, "hint", None) else 0)
         try:
             tmp = STATUS_PATH + ".tmp"

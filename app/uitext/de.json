@@ -392,7 +392,6 @@
  "装到这个游戏": "In dieses Spiel installieren",
  "游戏窗口最小化了，这时读不到插件的信号。切回游戏就会接上。": "Das Spielfenster ist minimiert, deshalb kann das Addon-Signal nicht gelesen werden. Wechsle zurück ins Spiel, dann verbindet es sich.",
  "游戏是在安装插件之前打开的，插件还没有加载。请完全退出游戏，再重新打开。": "Das Spiel wurde geöffnet, bevor das Addon installiert war, deshalb ist das Addon noch nicht geladen. Bitte beende das Spiel vollständig und öffne es erneut.",
- "角色 %s 没有启用插件：在角色选择界面点左下角的「插件」，勾选 RuneLingo，再进入游戏。": "Beim Charakter %s ist das Addon nicht aktiviert. Klick in der Charakterauswahl unten links auf „AddOns“, setze den Haken bei RuneLingo und betritt dann das Spiel.",
  "插件的信号被挡住了：请移开盖在游戏窗口左上角的东西（其他窗口、帧数显示、录屏工具），并关闭画面滤镜和 HDR。": "Das Addon-Signal ist verdeckt. Entferne alles, was die linke obere Ecke des Spielfensters überdeckt (andere Fenster, FPS-Anzeige, Aufnahme-Tools), und schalte Bildfilter und HDR aus.",
  "读到的游戏画面是黑的。如果已经进入游戏世界，请在游戏的图形设置里把显示模式改成「窗口化（全屏）」。": "Das erfasste Spielbild ist schwarz. Wenn du bereits in der Spielwelt bist, stelle in den Grafikeinstellungen des Spiels den Anzeigemodus auf „Fenster (Vollbild)“.",
  "选好角色、进入游戏世界后，几秒内就会接上。已经在游戏世界里的话，请在角色选择界面的「插件」里确认 RuneLingo 已勾选。": "Die Verbindung steht wenige Sekunden, nachdem du einen Charakter gewählt und die Spielwelt betreten hast. Bist du schon in der Welt, prüfe in der Charakterauswahl unter „AddOns“, ob RuneLingo angehakt ist.",
@@ -416,5 +415,6 @@
  "新电脑可以免费翻译 200 条，无需注册。点下面「余额」里的「领取免费 200 条」。": "Ein neuer Computer erhält 200 Gratis-Nachrichten, ohne Anmeldung. Klick unten im Feld „Guthaben“ auf „200 gratis holen“.",
  "额度用完了。点下面「余额」里的「购买兑换码」充值后才能继续翻译。": "Das Guthaben ist aufgebraucht. Klick unten im Feld „Guthaben“ auf „Einlösecode kaufen“, um aufzuladen und weiter zu übersetzen.",
  "没有找到魔兽世界的安装目录。点下面「游戏」里的「游戏设置」，选择 World of Warcraft 文件夹。": "Der World-of-Warcraft-Ordner wurde nicht gefunden. Klick unten im Feld „Spiel“ auf „Einstellungen“ und wähle den Ordner World of Warcraft.",
- "看下面的提示": "Siehe unten"
+ "看下面的提示": "Siehe unten",
+ "角色「%s」上次退出游戏时没有启用插件。如果现在玩的是这个角色：在角色选择界面点左下角的「插件」，勾选 RuneLingo，再进入游戏。": "Bei Charakter %s war das Addon beim letzten Ausloggen nicht aktiviert. Falls du gerade diesen Charakter spielst: Klick in der Charakterauswahl unten links auf „AddOns“, setz den Haken bei RuneLingo und betritt dann das Spiel."
 }
