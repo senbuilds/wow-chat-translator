@@ -1,11 +1,14 @@
 # RuneLingo
 
-**Real-time chat translator for World of Warcraft.** Messages from other players are translated into your language as they
+**Real-time chat translator addon for World of Warcraft, built for WoW Forever.** Messages from other players are translated into your language as they
 arrive and shown on a page next to the in-game chat box; what you type can be translated into your realm's language with
 `Ctrl+T` before you send it. It understands the abbreviations and slang players actually use (oom, pst, LoS, brez, рл, 힐러).
 
-Formerly **ChatBridge**. Website and download: <https://runelingo.com> · [Changelog](CHANGELOG.md) ·
+Formerly **ChatBridge**. Website and download: <https://runelingo.com/en/> · [Changelog](CHANGELOG.md) ·
 [CurseForge](https://www.curseforge.com/wow/addons/chatbridge-translator) · [Install guide (Chinese)](https://runelingo.com/guide/install.html)
+
+Guides: [Set up the WoW Forever chat translator in 3 minutes](https://runelingo.com/en/guide/wow-forever-chat-translator.html) ·
+[WoW chat slang in Chinese, Korean and Russian](https://runelingo.com/en/guide/wow-chat-slang-chinese-korean-russian.html)
 
 - **All 9 client languages**: Simplified Chinese, Traditional Chinese, English, Korean, German, French, Spanish, Portuguese,
   Italian and Russian. Any language can be translated into any other.
