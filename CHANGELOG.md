@@ -3,6 +3,10 @@
 程序安装包在官网下载：<https://runelingo.com>（启动器里点「检查更新」可以直接升级）。游戏插件也在 [CurseForge](https://www.curseforge.com/wow/addons/chatbridge-translator)。
 日期按 UTC。改名前的版本叫 ChatBridge / 魔兽聊天翻译。
 
+## 2.0.4（2026-12-03）
+- 修正：启动器窗口最小化期间，如果里面的内容高度发生了变化，还原时窗口偶尔会缩成只剩一条标题栏。现在窗口大小不对时会自动恢复。
+- Fixed the launcher window occasionally shrinking to just its title bar when restored after being minimized.
+
 ## 2.0.3（2026-12-03）
 - 修正「角色没有启用插件」的误报：以前会检查电脑上所有账号的所有角色，别的账号有角色没勾选插件，就会一直提示你去启用。现在只看最近玩过的那个角色，提示里也写明「如果现在玩的是这个角色」。
 - 收不到插件信号时，先说屏幕上实际看到的情况（信号被挡住、读到的画面是黑的），再说角色的启用记录。

@@ -810,6 +810,7 @@ class Launcher:
                      addon=toc_version(os.path.join(addon_dir(self.game_dir, self.flavor.get()), ADDON + ".toc")) or ""
                      if self.game_dir and self.flavor.get() else "")
         root.protocol("WM_DELETE_WINDOW", self.close)
+        root.bind("<Map>", lambda e: e.widget is root and self.again(60, self.keep_size_safe))
         root.after(200, self.tick)
         root.after(100, self.pump)
         self.refit()
@@ -1284,7 +1285,26 @@ class Launcher:
         finally:
             self.root.destroy()
 
+    def keep_size(self):
+        """主窗口缩成一条标题栏时，恢复成内容该有的大小。
+        起因：窗口最小化期间内容高度变了（阶段切换、提示条出现或消失），还原时 Tk 偶尔会把窗口定成几乎零大小
+        （纯 Tk 小脚本能复现，约五次里一次），并把它当成用户自己拖出来的大小，之后不再跟着内容走。
+        geometry("") 让它重新按内容定大小。每秒的 tick 和窗口还原（<Map>）时都查一次。"""
+        root = self.root
+        if root.state() != "normal":
+            return
+        if root.winfo_width() < root.winfo_reqwidth() - 2 or root.winfo_height() < root.winfo_reqheight() - 2:
+            diaglog.note("resize", w=root.winfo_width(), h=root.winfo_height())
+            root.geometry("")
+
+    def keep_size_safe(self):
+        try:
+            self.keep_size()
+        except Exception:
+            log_error("恢复窗口大小出错")
+
     def tick(self):
+        self.keep_size_safe()
         try:
             self.tick_once()
         except Exception:
