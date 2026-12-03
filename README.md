@@ -5,7 +5,10 @@ arrive and shown on a page next to the in-game chat box; what you type can be tr
 `Ctrl+T` before you send it. It understands the abbreviations and slang players actually use (oom, pst, LoS, brez, рл, 힐러).
 
 Formerly **ChatBridge**. Website and download: <https://runelingo.com/en/> · [Changelog](CHANGELOG.md) ·
-[CurseForge](https://www.curseforge.com/wow/addons/chatbridge-translator) · [Install guide (Chinese)](https://runelingo.com/guide/install.html)
+[CurseForge](https://www.curseforge.com/wow/addons/chatbridge-translator) ·
+[Wago](https://addons.wago.io/addons/runelingo) ·
+[WoWInterface](https://www.wowinterface.com/downloads/info27338-RuneLingo-Real-TimeIn-GameChatTranslatorOpenSource9Languages.html) ·
+[Install guide (Chinese)](https://runelingo.com/guide/install.html)
 
 Guides: [Set up the WoW Forever chat translator in 3 minutes](https://runelingo.com/en/guide/wow-forever-chat-translator.html) ·
 [WoW chat slang in Chinese, Korean and Russian](https://runelingo.com/en/guide/wow-chat-slang-chinese-korean-russian.html)
