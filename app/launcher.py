@@ -1335,7 +1335,10 @@ class Launcher:
             parts += ["win=%d" % bool(st.get("win")), "addon=%d" % bool(st.get("addon")),
                       "chat=%d" % int(st.get("chat", 0)), "tr=%d" % int(st.get("tr", 0)),
                       "err=%d" % int(st.get("err", 0)), "nobal=%d" % int(st.get("nobal", 0)),
-                      "lost=%d" % int(st.get("lost", 0))]
+                      "lost=%d" % int(st.get("lost", 0)),
+                      # 2.0.5 起：漏读分成游戏在前台时漏的 / 切出去时漏的；bad = 看到色块但内容读不对的次数
+                      "lostf=%d" % int(st.get("lostf", 0)), "lostb=%d" % int(st.get("lostb", 0)),
+                      "bad=%d" % int(st.get("partial", 0))]
             why = getattr(self, "setup_why", "")
             if why:
                 parts.append("why=" + why)

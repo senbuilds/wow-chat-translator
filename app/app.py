@@ -1357,7 +1357,7 @@ class Overlay:
         self.placed = None
         self.game_gone_since = None
         # 给诊断用的计数（只有数字）：收到几条聊天、翻了几条、出错几次、按频道和错误原因分
-        self.stats = {"chat": 0, "tr": 0, "err": 0, "secret": 0, "nobal": 0, "lost": 0, "addon_ver": "", "last_chat": 0,
+        self.stats = {"chat": 0, "tr": 0, "err": 0, "secret": 0, "nobal": 0, "lost": 0, "lostf": 0, "lostb": 0, "addon_ver": "", "last_chat": 0,
                       "chan": {}, "errs": {}, "started": int(time.time())}
         self.status_written = 0.0
         self.summed = time.time()
@@ -1847,6 +1847,8 @@ class Overlay:
                 self._tell_update()
         elif kind == "lost":
             self.stats["lost"] += item[1]
+            # 分开记：游戏在前台时漏的（真问题：被挡、卡顿、读错）和切出去 / 最小化时漏的（读不到是正常的）
+            self.stats["lostf" if item[2] else "lostb"] += item[1]
             diaglog.note("lost", n=int(item[1]), front=bool(item[2]))
             # 不再每次漏读都提示（见 LostWatch）。再确认一下此刻游戏确实在前台，免得刚切走时冒出来
             if self.lost_watch.feed(bool(item[2]) and self._game_in_front(), time.monotonic()):
@@ -2219,7 +2221,7 @@ class Overlay:
         if time.time() - self.summed > 300:                    # 每 5 分钟记一笔累计数字
             self.summed = time.time()
             st_ = self.stats
-            diaglog.note("sum", chat=st_["chat"], tr=st_["tr"], err=st_["err"], nobal=st_["nobal"], lost=st_["lost"],
+            diaglog.note("sum", chat=st_["chat"], tr=st_["tr"], err=st_["err"], nobal=st_["nobal"], lost=st_["lost"], lostf=st_["lostf"], lostb=st_["lostb"],
                          secret=st_["secret"], docked=bool(self.docked), shown=bool(self.dock and self.dock[0]))
         if self.relay_ok is not None and self.relay_ok != self.relay_reported:
             if self.relay_reported is not None or not self.relay_ok:

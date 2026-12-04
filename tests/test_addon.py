@@ -408,8 +408,11 @@ def main():
 
     # 版本号：插件和 toc 一致
     with open(os.path.join(ROOT, "addon", "ChatBridge", "ChatBridge.toc"), encoding="utf-8") as f:
-        assert "## Version: 2.17\n" in f.read()
-    assert lua.eval("ChatBridge.VERSION") == b"2.17"
+        assert "## Version: 2.18\n" in f.read()
+    assert lua.eval("ChatBridge.VERSION") == b"2.18"
+    # /rl 是很多玩家和插件给 /reload 用的简写：不能占（2.17 占过，工单 51020b1e）
+    cmds = [lua.eval("SLASH_CHATBRIDGE%d" % i) for i in range(1, 6)]
+    assert b"/rl" not in cmds and b"/cb" in cmds and b"/runelingo" in cmds, cmds
 
     # 1) 发话时的链接占位符：新引擎的 |cnIQ4: 颜色写法和老的 |cff…… 都认，编号按出现顺序
     newstyle = "|cnIQ4:|Hitem:19019::::::::70:::::|h[雷霆之怒]|h|r"
@@ -646,7 +649,7 @@ def main():
     lua.eval("ChatBridge.Announce")()
     before = len(seen)
     pump(5.0)
-    assert out(before) == ["@\t2.17\tSenhu"] * 2, out(before)      # 位置发不了，「我在线」照发
+    assert out(before) == ["@\t2.18\tSenhu"] * 2, out(before)      # 位置发不了，「我在线」照发
     lua.execute(b"ChatBridge.PageRect = realPageRect; "
                 b"for _, f in ipairs(frames) do if f.name == 'ChatBridgePanel' then f.l = 210 end end")
     pump(1.0)

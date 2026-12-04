@@ -10,7 +10,7 @@
 ChatBridge = {}
 local CB = ChatBridge
 
-CB.VERSION = "2.17"
+CB.VERSION = "2.18"
 CB.COLS, CB.ROWS, CB.CELL, CB.HEADER = 64, 8, 4, 8
 CB.MAX_PAYLOAD = math.floor((CB.COLS * CB.ROWS - CB.HEADER) * 6 / 8) - 5
 CB.HOLD = 0.25          -- 每条消息的色块显示秒数
@@ -1221,8 +1221,7 @@ local function onOff(b) return b and L("|cff00ff00开|r") or L("|cffff4040关|r"
 
 SLASH_CHATBRIDGE1 = "/cb"
 SLASH_CHATBRIDGE2 = "/chatbridge"
-SLASH_CHATBRIDGE3 = "/rl"            -- 2.0 改名 RuneLingo：新命令，老命令照旧能用
-SLASH_CHATBRIDGE4 = "/runelingo"
+SLASH_CHATBRIDGE3 = "/runelingo"     -- 不注册 /rl：很多玩家和插件把 /rl 当 /reload 的简写，2.17 占了它，有人反馈冲突（工单 51020b1e）
 SlashCmdList.CHATBRIDGE = function(msg)
     msg = (msg or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
     if msg == "test" then

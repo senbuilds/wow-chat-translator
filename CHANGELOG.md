@@ -3,6 +3,12 @@
 程序安装包在官网下载：<https://runelingo.com>（启动器里点「检查更新」可以直接升级）。游戏插件也在 [CurseForge](https://www.curseforge.com/wow/addons/chatbridge-translator)。
 日期按 UTC。改名前的版本叫 ChatBridge / 魔兽聊天翻译。
 
+## 2.0.5 / 插件 2.18（2026-12-04）
+- 插件不再占用 `/rl` 命令。很多玩家和其他插件把 `/rl` 当作重载界面（`/reload`）的简写，2.17 把它用作了本插件的命令，造成冲突。本插件的命令仍然是 `/cb`、`/chatbridge` 和 `/runelingo`。
+- 程序匿名上报的连接状态里，把「没读到的消息数」分成两个数：游戏在前台时没读到的，和切出游戏或最小化时没读到的。这样我们能分清哪些是真正需要修的问题。上报的仍然只有数字，不含聊天内容。
+- 插件更新后要在游戏里输入 /reload（或重新登录）才生效。
+- The addon no longer registers `/rl`, which many players use as a shortcut for `/reload`. Use `/cb` or `/runelingo` instead.
+
 ## 2.0.4（2026-12-03）
 - 修正：启动器窗口最小化期间，如果里面的内容高度发生了变化，还原时窗口偶尔会缩成只剩一条标题栏。现在窗口大小不对时会自动恢复。
 - Fixed the launcher window occasionally shrinking to just its title bar when restored after being minimized.
