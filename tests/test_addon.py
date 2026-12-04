@@ -25,8 +25,8 @@ local function widget()
     w.RegisterEvent = function(self, e) self.events[e] = true end
     w.Show = function(self) self.shown = true end
     w.Hide = function(self) self.shown = false end
-    w.SetColorTexture = function(self, r, g, b) self.color = { r, g, b } end
-    w.SetPoint = function(self, _, _, _, x, y) self.x, self.y = x, y end
+    w.SetColorTexture = function(self, r, g, b, a) self.color = { r, g, b }; self.alpha = a end
+    w.SetPoint = function(self, p, _, _, x, y) self.x, self.y = x, y; self.point = p end
     w.SetScale = function(self, s) self.scale = s end
     w.IsShown = function(self) return self.shown end
     w.IsVisible = function(self) return self.shown end
@@ -164,10 +164,10 @@ def main():
     toggle = lua.eval("ChatBridge.TogglePage")
     toggle()
     pump(0.8)
-    assert seen[-1][1] == b"W\t1,11,743,450,207,207,18\t", seen[-1]
+    assert seen[-1][1] == b"W\t1,11,743,450,207,207,0\t", seen[-1]
     lua.execute(b'for _, f in ipairs(frames) do if f.name == "ChatBridgePanel" then f.l = 110 end end')
     pump(1.0)
-    assert seen[-1][1] == b"W\t1,124,743,450,207,207,18\t", seen[-1]
+    assert seen[-1][1] == b"W\t1,124,743,450,207,207,0\t", seen[-1]
     n = len(seen)
     pump(1.5)
     assert len(seen) == n, "位置没变就不该重复发"
@@ -179,21 +179,21 @@ def main():
     assert seen[-1][1] == b"W	0	", seen[-1]
     lua.execute(b"TradeSkillFrame:Hide()")
     pump(0.8)
-    assert seen[-1][1] == b"W	1,124,743,450,207,207,18	", seen[-1]
+    assert seen[-1][1] == b"W	1,124,743,450,207,207,0	", seen[-1]
     lua.execute(b"CharacterFrame = CreateFrame('Frame', 'CharacterFrame'); "
                 b"CharacterFrame.l, CharacterFrame.t, CharacterFrame.w, CharacterFrame.h = 900, 700, 300, 300")
     pump(0.8)
-    assert seen[-1][1] == b"W	1,124,743,450,207,207,18	", "不挨着的窗口不该藏译文"
+    assert seen[-1][1] == b"W	1,124,743,450,207,207,0	", "不挨着的窗口不该藏译文"
     lua.execute(b"CharacterFrame:Hide()")
 
     # 中间提示卡（还没收到过聊天时显示）：位置跟在矩形后面发给小程序，让它在同一位置盖上自己的卡
     lua.execute(b"for _, f in ipairs(frames) do if f.name == 'ChatBridgeCard' then "
                 b"f.l, f.t, f.w, f.h, f.es = 124, 232, 372, 52, 0.8 end end")
     pump(0.8)
-    assert seen[-1][1] == b"W	1,124,743,450,207,207,18,16,77,419,59	", seen[-1]
+    assert seen[-1][1] == b"W	1,124,743,450,207,207,0,16,77,419,59	", seen[-1]
     lua.execute(b"ChatBridge.sawChat = true; ChatBridge.UpdateCard()")     # 收到聊天后卡收起
     pump(0.8)
-    assert seen[-1][1] == b"W	1,124,743,450,207,207,18	", seen[-1]
+    assert seen[-1][1] == b"W	1,124,743,450,207,207,0	", seen[-1]
     n = len(seen)
     toggle()
     pump(0.8)
@@ -315,7 +315,7 @@ def main():
     lua.eval("ChatBridge.RequestUsage")()
     pump(1.5)
     got = [p for _, p in seen[before:]]
-    assert b"U\t1\t" in got and got[-1] == b"W\t1,124,743,450,207,207,18\t", got
+    assert b"U\t1\t" in got and got[-1] == b"W\t1,124,743,450,207,207,0\t", got
     # 游戏里不能有兑换码输入框（暴雪插件政策：游戏内不出现付费相关的东西）
     assert lua.eval("ChatBridge.Redeem") is None
     assert lua.eval('(function() for _, f in ipairs(frames) do if f.name == "ChatBridgeRedeemBox" then return true end end return false end)()') is False
@@ -323,7 +323,7 @@ def main():
     lua.eval("ChatBridge.RequestUsage")()
     pump(1.5)
     got = [p for _, p in seen[before:]]
-    assert b"U\t0\t" in got and got[-1] == b"W\t1,124,743,450,207,207,18\t", got
+    assert b"U\t0\t" in got and got[-1] == b"W\t1,124,743,450,207,207,0\t", got
     lua.eval("ChatBridge.ResetLayout")()
     assert lua.eval("ChatBridgeDB.panelBox") is None
 
@@ -408,8 +408,8 @@ def main():
 
     # 版本号：插件和 toc 一致
     with open(os.path.join(ROOT, "addon", "ChatBridge", "ChatBridge.toc"), encoding="utf-8") as f:
-        assert "## Version: 2.18\n" in f.read()
-    assert lua.eval("ChatBridge.VERSION") == b"2.18"
+        assert "## Version: 2.19\n" in f.read()
+    assert lua.eval("ChatBridge.VERSION") == b"2.19"
     # /rl 是很多玩家和插件给 /reload 用的简写：不能占（2.17 占过，工单 51020b1e）
     cmds = [lua.eval("SLASH_CHATBRIDGE%d" % i) for i in range(1, 6)]
     assert b"/rl" not in cmds and b"/cb" in cmds and b"/runelingo" in cmds, cmds
@@ -622,7 +622,7 @@ def main():
     def last_w():
         return [p for _, p in seen if p.startswith(b"W\t")][-1]
     pump(1.0)
-    shown = b"W\t1,124,743,450,207,207,18\t"
+    shown = b"W\t1,124,743,450,207,207,0\t"
     assert last_w() == shown, last_w()
     # 位置上明明盖住了翻译页，但 GetRect 返回的是秘密数值：不能拿来算，当没这个框体
     lua.execute(b"""
@@ -649,11 +649,11 @@ def main():
     lua.eval("ChatBridge.Announce")()
     before = len(seen)
     pump(5.0)
-    assert out(before) == ["@\t2.18\tSenhu"] * 2, out(before)      # 位置发不了，「我在线」照发
+    assert out(before) == ["@\t2.19\tSenhu"] * 2, out(before)      # 位置发不了，「我在线」照发
     lua.execute(b"ChatBridge.PageRect = realPageRect; "
                 b"for _, f in ipairs(frames) do if f.name == 'ChatBridgePanel' then f.l = 210 end end")
     pump(1.0)
-    assert last_w() == b"W\t1,236,743,450,207,207,18\t", last_w()
+    assert last_w() == b"W\t1,236,743,450,207,207,0\t", last_w()
 
     # 下面两条查的是官网文件。官网不进开源仓库（那边的自动构建也跑这个测试），所以文件在才查。
     index_html = os.path.join(ROOT, "site", "index.html")
@@ -782,5 +782,64 @@ def main():
     print("addon tests passed:", len(seen), "frames decoded")
 
 
+
+def load_with(corner):
+    """新开一个 Lua 环境，按启动器写的 ChatBridgeCorner 加载插件并进入世界。"""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True, encoding=None)
+    lua.execute(STUBS.encode())
+    if corner is not None:
+        lua.execute(("ChatBridgeCorner = %s" % corner).encode())
+    with open(os.path.join(ROOT, "addon", "ChatBridge", "ChatBridge.lua"), "rb") as f:
+        lua.execute(f.read())
+    lua.eval("fire")(b"ADDON_LOADED", b"ChatBridge")
+    lua.eval("fire")(b"PLAYER_ENTERING_WORLD")
+    return lua
+
+
+def test_corner_bg_help():
+    """2.19：色块可以换角（工单 fed244a3）；翻译页背景三档不透明度；去掉底条；状态和排障说明打在聊天框里。"""
+    locale.setlocale(locale.LC_CTYPE, "C")
+    for corner, want in (('"BOTTOMRIGHT"', b"BOTTOMRIGHT"), ('"topright"', b"TOPRIGHT"), ('"MIDDLE"', b"TOPLEFT"),
+                         (None, b"TOPLEFT")):
+        lua = load_with(corner)
+        assert lua.eval("frames[1].point") == want, (corner, lua.eval("frames[1].point"))
+        assert lua.eval("ChatBridge.StripCorner()") == want
+    lua = load_with('"BOTTOMLEFT"')
+    panel = lua.eval('(function() for _, f in ipairs(frames) do if f.name == "ChatBridgePanel" then return f end end end)()')
+    layers = [t.layer for t in panel.textures.values()]
+    assert b"BORDER" not in layers, "底部那条深色带去掉了"
+    bg = [t for t in panel.textures.values() if t.layer == b"BACKGROUND"][0]
+    assert abs(bg.alpha - 0.55) < 1e-9, "默认半透明，和以前一样"
+    lua.eval("ChatBridge.SetBgAlpha")(1.0)
+    assert bg.alpha == 1.0 and lua.eval("ChatBridgeDB.bgAlpha") == 1.0, "选不透明：立刻生效并记住"
+    lua.execute(b"ChatBridgeDB.bgAlpha = 0.3")
+    assert lua.eval("ChatBridge.BgAlpha()") == 0.55, "存了不认识的数：回到默认"
+    lua.execute(b"ChatBridgeDB.bgAlpha = 0.8")
+    assert lua.eval("ChatBridge.BgAlpha()") == 0.8
+    lua.eval("ChatBridge.ToggleSettings")()
+    printed = lambda: [bytes(p) for p in lua.eval("printed").values()]
+    assert not any("没建成".encode() in p for p in printed()), "设置窗口（多了背景和用量）建成了"
+    # 聊天框里的提醒（插件不知道程序开没开，只说没有译文时怎么办）：登录后一次，打开翻译页时一次，同一次登录不重复
+    reminders = lambda: sum("请在电脑上打开 RuneLingo".encode() in p for p in printed())
+    assert reminders() == 1, printed()
+    lua.eval("ChatBridge.TogglePage")(True)
+    assert reminders() == 2, printed()
+    lua.eval("ChatBridge.TogglePage")(False)
+    lua.eval("ChatBridge.TogglePage")(True)
+    assert reminders() == 2, "同一次登录，打开翻译页只提醒一次"
+    # 查看用量：插件自己在页上写一句说明（程序开着时被用量页整页盖住），回到译文时收起
+    note = lua.eval("ChatBridge.usageNote")
+    assert note.shown is False
+    lua.eval("ChatBridge.RequestUsage")()
+    assert note.shown is True and lua.eval("ChatBridge.card").shown is False, "看用量：说明出来，等待卡收起"
+    lua.eval("ChatBridge.RequestUsage")()
+    assert note.shown is False, "回到译文：说明收起"
+    # /cb：写出色块在哪个角
+    lua.eval("SlashCmdList.CHATBRIDGE")(b"")
+    assert any("左下角".encode() in p for p in printed()), printed()
+    print("corner / background / help tests passed")
+
+
 if __name__ == "__main__":
     main()
+    test_corner_bg_help()

@@ -416,5 +416,19 @@
  "额度用完了。点下面「余额」里的「购买兑换码」充值后才能继续翻译。": "El saldo se ha agotado. Pulsa «Comprar un código de canje» en el recuadro «Saldo» de abajo para recargar y seguir traduciendo.",
  "没有找到魔兽世界的安装目录。点下面「游戏」里的「游戏设置」，选择 World of Warcraft 文件夹。": "No se ha encontrado la carpeta de World of Warcraft. Pulsa «Ajustes» en el recuadro «Juego» de abajo y elige la carpeta World of Warcraft.",
  "看下面的提示": "Mira abajo",
- "角色「%s」上次退出游戏时没有启用插件。如果现在玩的是这个角色：在角色选择界面点左下角的「插件」，勾选 RuneLingo，再进入游戏。": "El personaje %s no tenía el addon activado la última vez que salió del juego. Si es el personaje con el que juegas ahora: en la pantalla de selección de personaje, pulsa «AddOns» abajo a la izquierda, marca RuneLingo y entra en el juego."
+ "角色「%s」上次退出游戏时没有启用插件。如果现在玩的是这个角色：在角色选择界面点左下角的「插件」，勾选 RuneLingo，再进入游戏。": "El personaje %s no tenía el addon activado la última vez que salió del juego. Si es el personaje con el que juegas ahora: en la pantalla de selección de personaje, pulsa «AddOns» abajo a la izquierda, marca RuneLingo y entra en el juego.",
+ "色块位置": "Posición de la franja",
+ "左上角": "Arriba a la izquierda",
+ "右上角": "Arriba a la derecha",
+ "左下角": "Abajo a la izquierda",
+ "右下角": "Abajo a la derecha",
+ "插件在游戏画面的这个角显示一小条色块，程序从这里读取聊天。如果和其他插件的色块重叠，请换一个角，然后在游戏聊天框输入 /reload。": "El addon muestra una pequeña franja de color en esta esquina de la pantalla del juego, y la aplicación lee el chat de ahí. Si se superpone con la franja de otro addon, elige otra esquina y escribe /reload en el chat del juego.",
+ "已改为%s，但没能写进游戏里的插件。请先在上面装好插件，再选一次。": "Cambiado a: %s, pero no se pudo guardar en el addon del juego. Instala primero el addon arriba y vuelve a elegir.",
+ "后台已有一个翻译程序在运行，这次没有启动。请稍后再试，或重新启动电脑。": "Ya hay un traductor en segundo plano. Inténtalo de nuevo en un momento o reinicia el PC.",
+ "插件的信号被挡住了：请移开盖在游戏画面%s的东西（其他窗口、帧数显示、录屏工具、其他插件的色块），并关闭画面滤镜和 HDR。也可以在「游戏设置」里把色块换到另一个角。": "La señal del addon está tapada. Quita lo que cubra la pantalla del juego en esta zona: %s (otras ventanas, contadores de FPS, herramientas de grabación, franjas de otros addons) y desactiva los filtros de imagen y el HDR. También puedes mover la franja a otra esquina en Ajustes.",
+ "游戏画面左上角好像被挡住了，有消息没读到。": "La esquina superior izquierda de la pantalla del juego parece estar tapada; algunos mensajes no se leyeron.",
+ "游戏画面右上角好像被挡住了，有消息没读到。": "La esquina superior derecha de la pantalla del juego parece estar tapada; algunos mensajes no se leyeron.",
+ "游戏画面左下角好像被挡住了，有消息没读到。": "La esquina inferior izquierda de la pantalla del juego parece estar tapada; algunos mensajes no se leyeron.",
+ "游戏画面右下角好像被挡住了，有消息没读到。": "La esquina inferior derecha de la pantalla del juego parece estar tapada; algunos mensajes no se leyeron.",
+ "已改为%s。请在游戏里输入 /reload 后生效。": "Cambiado a: %s. Escribe /reload en el juego para aplicarlo."
 }

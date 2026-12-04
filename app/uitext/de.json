@@ -416,5 +416,19 @@
  "额度用完了。点下面「余额」里的「购买兑换码」充值后才能继续翻译。": "Das Guthaben ist aufgebraucht. Klick unten im Feld „Guthaben“ auf „Einlösecode kaufen“, um aufzuladen und weiter zu übersetzen.",
  "没有找到魔兽世界的安装目录。点下面「游戏」里的「游戏设置」，选择 World of Warcraft 文件夹。": "Der World-of-Warcraft-Ordner wurde nicht gefunden. Klick unten im Feld „Spiel“ auf „Einstellungen“ und wähle den Ordner World of Warcraft.",
  "看下面的提示": "Siehe unten",
- "角色「%s」上次退出游戏时没有启用插件。如果现在玩的是这个角色：在角色选择界面点左下角的「插件」，勾选 RuneLingo，再进入游戏。": "Bei Charakter %s war das Addon beim letzten Ausloggen nicht aktiviert. Falls du gerade diesen Charakter spielst: Klick in der Charakterauswahl unten links auf „AddOns“, setz den Haken bei RuneLingo und betritt dann das Spiel."
+ "角色「%s」上次退出游戏时没有启用插件。如果现在玩的是这个角色：在角色选择界面点左下角的「插件」，勾选 RuneLingo，再进入游戏。": "Bei Charakter %s war das Addon beim letzten Ausloggen nicht aktiviert. Falls du gerade diesen Charakter spielst: Klick in der Charakterauswahl unten links auf „AddOns“, setz den Haken bei RuneLingo und betritt dann das Spiel.",
+ "色块位置": "Position des Farbstreifens",
+ "左上角": "Oben links",
+ "右上角": "Oben rechts",
+ "左下角": "Unten links",
+ "右下角": "Unten rechts",
+ "插件在游戏画面的这个角显示一小条色块，程序从这里读取聊天。如果和其他插件的色块重叠，请换一个角，然后在游戏聊天框输入 /reload。": "Das Addon zeigt in dieser Ecke des Spielbilds einen kleinen Farbstreifen, aus dem das Programm den Chat liest. Überlappt er sich mit dem Streifen eines anderen Addons, wähle eine andere Ecke und gib danach im Chatfenster /reload ein.",
+ "已改为%s，但没能写进游戏里的插件。请先在上面装好插件，再选一次。": "Geändert auf: %s, aber die Einstellung konnte nicht ins Addon im Spiel geschrieben werden. Installiere zuerst oben das Addon und wähle dann erneut.",
+ "后台已有一个翻译程序在运行，这次没有启动。请稍后再试，或重新启动电脑。": "Im Hintergrund läuft bereits ein Übersetzer. Versuche es gleich noch einmal oder starte den PC neu.",
+ "插件的信号被挡住了：请移开盖在游戏画面%s的东西（其他窗口、帧数显示、录屏工具、其他插件的色块），并关闭画面滤镜和 HDR。也可以在「游戏设置」里把色块换到另一个角。": "Das Addon-Signal ist verdeckt. Entferne alles, was das Spielbild hier verdeckt: %s (andere Fenster, FPS-Anzeigen, Aufnahmeprogramme, Farbstreifen anderer Addons), und schalte Bildfilter und HDR aus. Du kannst den Streifen auch in den Einstellungen in eine andere Ecke legen.",
+ "游戏画面左上角好像被挡住了，有消息没读到。": "Die linke obere Ecke des Spielbilds scheint verdeckt zu sein; einige Nachrichten wurden nicht gelesen.",
+ "游戏画面右上角好像被挡住了，有消息没读到。": "Die rechte obere Ecke des Spielbilds scheint verdeckt zu sein; einige Nachrichten wurden nicht gelesen.",
+ "游戏画面左下角好像被挡住了，有消息没读到。": "Die linke untere Ecke des Spielbilds scheint verdeckt zu sein; einige Nachrichten wurden nicht gelesen.",
+ "游戏画面右下角好像被挡住了，有消息没读到。": "Die rechte untere Ecke des Spielbilds scheint verdeckt zu sein; einige Nachrichten wurden nicht gelesen.",
+ "已改为%s。请在游戏里输入 /reload 后生效。": "Geändert auf: %s. Gib im Spiel /reload ein, damit es wirkt."
 }

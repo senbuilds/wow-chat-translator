@@ -156,6 +156,7 @@ DEFAULTS = {
     "dock_rect": None,          # 翻译页的位置，插件发来后自动记住
     "font_size": 11,
     "capture_origin": None,     # 调试用：[x, y] 指定色块在屏幕上的位置，不找游戏窗口
+    "strip_corner": "TOPLEFT",  # 色块在游戏画面的哪个角（启动器「游戏设置」里选，同时写进插件）；见 STRIP_CORNERS
     # 自带模型：填了并打开以后，翻译直接发到你自己的模型（OpenAI 兼容接口），不经过线上服务、不扣额度。
     # 线上服务里针对魔兽黑话的调教（词表和示例）只在服务器上，自带模型用不到。
     "own_model": {"enabled": False, "base_url": "", "api_key": "", "model": ""},
@@ -386,11 +387,42 @@ def scaled_pixel(pixel, scale, width, height):
     return lambda x, y: pixel(min(width - 1, int(x * scale)), min(height - 1, int(y * scale)))
 
 
-def decode_any(pixel, width, height, first=1.0, others=True):
+# 色块放在游戏画面的哪个角。和其他也画色块的插件撞在同一个角时，玩家在启动器里换一个角（工单 fed244a3）。
+# 插件把色块贴在这个角上；程序在同一个角抓一块「色块 3 倍大」的区域来读。
+STRIP_CORNERS = ("TOPLEFT", "TOPRIGHT", "BOTTOMLEFT", "BOTTOMRIGHT")
+
+
+def strip_corner(cfg):
+    corner = str((cfg or {}).get("strip_corner") or "TOPLEFT").upper()
+    return corner if corner in STRIP_CORNERS else "TOPLEFT"
+
+
+def grab_position(origin, client, corner, grab_w, grab_h):
+    """抓图区域在屏幕上的左上角。origin：游戏客户区左上角；client：客户区宽高。
+    靠右的角，抓图区域的右边贴着客户区右边；靠下的角，下边贴着客户区下边。"""
+    x, y = origin
+    if corner.endswith("RIGHT"):
+        x += client[0] - grab_w
+    if corner.startswith("BOTTOM"):
+        y += client[1] - grab_h
+    return x, y
+
+
+def corner_pixel(pixel, scale, width, height, corner="TOPLEFT"):
+    """把「色块坐标」换成抓图区域里的坐标。色块贴在左上角时就是按倍数放大（scaled_pixel）；
+    贴在右边 / 下边时，色块在抓图区域的右边 / 下边，先算出它的左上角在哪。"""
+    if corner == "TOPLEFT":
+        return scaled_pixel(pixel, scale, width, height)
+    ox = width - int(round(codec.WIDTH * scale)) if corner.endswith("RIGHT") else 0
+    oy = height - int(round(codec.HEIGHT * scale)) if corner.startswith("BOTTOM") else 0
+    return lambda x, y: pixel(max(0, min(width - 1, ox + int(x * scale))), max(0, min(height - 1, oy + int(y * scale))))
+
+
+def decode_any(pixel, width, height, first=1.0, others=True, corner="TOPLEFT"):
     """先按 first 倍读；读不出来、并且 others 为真时，把其余倍数挨个试一遍。返回 (帧, 倍数)；都读不出就是 (None, first)。"""
     for s in (first,) + (tuple(x for x in SCALES if x != first) if others else ()):
         try:
-            frame = codec.decode(scaled_pixel(pixel, s, width, height))
+            frame = codec.decode(corner_pixel(pixel, s, width, height, corner))
         except Exception:
             frame = None
         if frame:
@@ -532,6 +564,7 @@ class CaptureThread(threading.Thread):
         # 所以每一帧都看，记下一共见到过几次（两秒内算同一次），而不是看它持续多久
         self.partial, self._partial_at = 0, 0.0
         self.scale = 1.0        # 屏幕上的色块是原始大小的几倍（见 SCALES）
+        self.corner = strip_corner(cfg)   # 色块在哪个角（run 里按调试模式再定一次）
 
     def run(self):
         grabber = Grabber(codec.WIDTH * GRAB_SCALE, codec.HEIGHT * GRAB_SCALE)
@@ -541,6 +574,9 @@ class CaptureThread(threading.Thread):
         # 发现漏读时比一下：上次读到之后游戏一直没离开过前台，才算「在前台漏的」。
         front_since, last_ok = None, 0.0
         fixed = self.cfg.get("capture_origin")
+        corner = "TOPLEFT" if fixed else strip_corner(self.cfg)      # 调试模式直接指定了色块位置，不按角落算
+        self.corner = corner
+        client = (0, 0)
         while True:
             time.sleep(0.04)
             tick = time.monotonic()
@@ -564,6 +600,7 @@ class CaptureThread(threading.Thread):
                         if self.hwnd:
                             rect = wt.RECT()
                             user32.GetClientRect(self.hwnd, ctypes.byref(rect))
+                            client = (rect.right, rect.bottom)
                             dpi, aware = window_dpi(self.hwnd)
                             # 只记版本文件夹名（_forever_ 这种），不记完整路径
                             diaglog.change("win", found=True, w=rect.right, h=rect.bottom,
@@ -586,12 +623,16 @@ class CaptureThread(threading.Thread):
                 pt = wt.POINT(0, 0)
                 user32.ClientToScreen(self.hwnd, ctypes.byref(pt))
                 x, y = pt.x, pt.y
+                if corner != "TOPLEFT":
+                    rect = wt.RECT()                     # 窗口大小随时会变（拖窗口、改分辨率），靠右 / 靠下时每次都量
+                    user32.GetClientRect(self.hwnd, ctypes.byref(rect))
+                    client = (rect.right, rect.bottom)
             self.origin = (x, y)
             try:
-                grabber.grab(x, y)
+                grabber.grab(*grab_position((x, y), client, corner, grabber.w, grabber.h))
                 # 平时只按已经认准的倍数读；一秒以上没读到，才把其他倍数也试一遍
                 frame, scale = decode_any(grabber.pixel, grabber.w, grabber.h, self.scale,
-                                          others=not last_ok or tick - last_ok > 1.0)
+                                          others=not last_ok or tick - last_ok > 1.0, corner=corner)
                 if frame and scale != self.scale:
                     self.scale = scale
                     diaglog.note("scale", v=str(scale))
@@ -616,7 +657,7 @@ class CaptureThread(threading.Thread):
                     self._lost_said = True                       # 心跳 20 秒一次：一分钟没读到就是断了
                     diaglog.note("signal", ok=False)
                 try:
-                    hint = capture_hint(scaled_pixel(grabber.pixel, self.scale, grabber.w, grabber.h))
+                    hint = capture_hint(corner_pixel(grabber.pixel, self.scale, grabber.w, grabber.h, corner))
                 except Exception:
                     hint = None
                 if hint == "partial":
@@ -1322,6 +1363,13 @@ def press_ctrl_v():
 # 配色跟游戏聊天框走：黑色半透明底、金色强调（以前是偏蓝的深色和浅蓝）
 BG, BG_BAR = "#0d0c0b", "#1c1814"
 BG_SOLID = "#0d0c0c"            # 和 BG 只差一点，但不是窗口的透明色：要把游戏里的东西整个盖住时用
+# 漏读提醒：说清楚是哪个角（色块位置可以在启动器「游戏设置」里换）
+CORNER_COVERED = {
+    "TOPLEFT": "游戏画面左上角好像被挡住了，有消息没读到。",
+    "TOPRIGHT": "游戏画面右上角好像被挡住了，有消息没读到。",
+    "BOTTOMLEFT": "游戏画面左下角好像被挡住了，有消息没读到。",
+    "BOTTOMRIGHT": "游戏画面右下角好像被挡住了，有消息没读到。",
+}
 GAME_BAR = "#120f0d"            # 游戏里翻译页底条的颜色（插件里 0.07, 0.06, 0.05），遮提示用
 FG, FG_DIM, ACCENT = "#e8e8ea", "#9a8f7f", "#edaf00"
 GWL_EXSTYLE, WS_EX_TRANSPARENT, WS_EX_NOACTIVATE = -20, 0x20, 0x08000000
@@ -1524,9 +1572,9 @@ class Overlay:
                     card = (dock[7] - pad, dock[8] - pad, dock[9], dock[10])
                 if card and not card_wanted(self.other_chat_at, time.monotonic()):
                     card = None
-                # 用量页：等待卡不能盖在用量数字上。但插件自己那张「翻译程序没开？」还在底下、会透出来，
-                # 所以这时把用量页的底色换成不透明的，整页盖住它。
-                solid = bool(card) and self.usage_on
+                # 用量页一律不透明、整页盖住：插件在用量页底下写着「用量由电脑上的程序显示……」（程序没开时
+                # 玩家看到的就是这句，2.19 起），另外「翻译程序没开？」那张卡也可能在底下。等待卡不盖在用量数字上。
+                solid = self.usage_on
                 if self.usage_on:
                     card = None
                 want = "%dx%d+%d+%d|%s|%s" % (width, height, origin[0] + x + pad, origin[1] + y + pad, card, solid)
@@ -1852,7 +1900,7 @@ class Overlay:
             diaglog.note("lost", n=int(item[1]), front=bool(item[2]))
             # 不再每次漏读都提示（见 LostWatch）。再确认一下此刻游戏确实在前台，免得刚切走时冒出来
             if self.lost_watch.feed(bool(item[2]) and self._game_in_front(), time.monotonic()):
-                self._append([("游戏左上角好像被挡住了，有消息没读到。", "note")])
+                self._append([(CORNER_COVERED.get(self.capture.corner, CORNER_COVERED["TOPLEFT"]), "note")])
         elif kind == "secret":
             self.stats["secret"] += 1
             label = i18n.tr(CHANNELS.get(item[1], ("?", FG))[0])
@@ -2261,6 +2309,9 @@ OVERLAY_MUTEX = "Local\\WoWChatTranslatorOverlay"
 _instance_mutex = None          # 留着句柄：进程活着互斥量就在，进程一结束（包括被启动器 terminate）系统自动收回
 
 
+ALREADY_RUNNING_EXIT = 3        # 翻译进程发现已经有一个在跑、自己退出时的退出码（启动器据此提示）
+
+
 def already_running(wait=2.0):
     """翻译窗口进程只能有一个：两个同时跑会各读一遍色块，每条聊天翻两遍（扣两次额度），Ctrl+T 贴两遍。
     用一个命名互斥量占位。启动器重启翻译时是先杀旧的再起新的，旧进程可能还没退干净，所以发现已经有了先等一会儿
@@ -2332,6 +2383,7 @@ def overlay_selfcheck(ov):
     ov._handle(("usage_mode", True))
     settle(card_rect)
     note(placed(ov.usage_view) and not placed(ov.log) and not placed(ov.card_cover), "点「用量」：换成用量页，等待卡不盖在上面")
+    note(ov.usage_view.cget("bg") == BG_SOLID, "有人说过话以后点「用量」：用量页也不透明，盖住插件写在页上的说明")
     ov.other_chat_at = None
     settle(card_rect)
     note(not placed(ov.card_cover) and ov.usage_view.cget("bg") == BG_SOLID, "没人说过话时点「用量」：等待卡也不盖，用量页不透明、遮住插件的卡")
@@ -2406,7 +2458,13 @@ def main():
         i18n.install_tk_hook()
         return selftest(cfg, os.environ["WOWTR_SELFTEST"])
     if not cfg.get("capture_origin") and already_running():     # 调试模式（读固定位置、没有真游戏）不限，方便和正式的并排跑
-        return
+        # 已经有一个翻译进程占着：用专门的退出码告诉启动器，让它跟用户说清楚，而不是只显示「未启动」
+        try:
+            diaglog.init(DIAG_PATH, "O")
+            diaglog.note("dup")
+        except Exception:
+            pass
+        sys.exit(ALREADY_RUNNING_EXIT)
     i18n.set_mode(cfg.get("lang", "auto"))         # 繁体模式：程序自己的界面文字在 Tk 这一层转成繁体；聊天内容不转（见 RAW）
     i18n.set_ui(chat_langs(cfg)[0])                # 界面语言 = 用户选的「我的语言」
     i18n.install_tk_hook()

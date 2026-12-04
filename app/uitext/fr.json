@@ -416,5 +416,19 @@
  "额度用完了。点下面「余额」里的「购买兑换码」充值后才能继续翻译。": "Le crédit est épuisé. Clique sur « Acheter un code » dans le cadre « Solde » ci-dessous pour recharger et continuer à traduire.",
  "没有找到魔兽世界的安装目录。点下面「游戏」里的「游戏设置」，选择 World of Warcraft 文件夹。": "Le dossier de World of Warcraft est introuvable. Clique sur « Réglages » dans le cadre « Jeu » ci-dessous et choisis le dossier World of Warcraft.",
  "看下面的提示": "Voir ci-dessous",
- "角色「%s」上次退出游戏时没有启用插件。如果现在玩的是这个角色：在角色选择界面点左下角的「插件」，勾选 RuneLingo，再进入游戏。": "Le personnage %s n’avait pas l’addon activé lors de sa dernière déconnexion. Si c’est le personnage que tu joues en ce moment : sur l’écran de sélection des personnages, clique sur « AddOns » en bas à gauche, coche RuneLingo, puis entre en jeu."
+ "角色「%s」上次退出游戏时没有启用插件。如果现在玩的是这个角色：在角色选择界面点左下角的「插件」，勾选 RuneLingo，再进入游戏。": "Le personnage %s n’avait pas l’addon activé lors de sa dernière déconnexion. Si c’est le personnage que tu joues en ce moment : sur l’écran de sélection des personnages, clique sur « AddOns » en bas à gauche, coche RuneLingo, puis entre en jeu.",
+ "色块位置": "Position de la bande",
+ "左上角": "En haut à gauche",
+ "右上角": "En haut à droite",
+ "左下角": "En bas à gauche",
+ "右下角": "En bas à droite",
+ "插件在游戏画面的这个角显示一小条色块，程序从这里读取聊天。如果和其他插件的色块重叠，请换一个角，然后在游戏聊天框输入 /reload。": "L'addon affiche une petite bande de couleur dans ce coin de l'écran du jeu, et l'application y lit le chat. Si elle chevauche la bande d'un autre addon, choisissez un autre coin, puis tapez /reload dans la fenêtre de discussion.",
+ "已改为%s，但没能写进游戏里的插件。请先在上面装好插件，再选一次。": "Modifié : %s, mais le réglage n'a pas pu être écrit dans l'addon du jeu. Installez d'abord l'addon ci-dessus, puis choisissez à nouveau.",
+ "后台已有一个翻译程序在运行，这次没有启动。请稍后再试，或重新启动电脑。": "Un traducteur tourne déjà en arrière-plan. Réessayez dans un instant ou redémarrez le PC.",
+ "插件的信号被挡住了：请移开盖在游戏画面%s的东西（其他窗口、帧数显示、录屏工具、其他插件的色块），并关闭画面滤镜和 HDR。也可以在「游戏设置」里把色块换到另一个角。": "Le signal de l'addon est masqué. Retirez ce qui couvre l'écran du jeu à cet endroit : %s (autres fenêtres, compteurs d'images, outils d'enregistrement, bandes d'autres addons) et désactivez les filtres d'image et le HDR. Vous pouvez aussi déplacer la bande dans un autre coin depuis les Réglages.",
+ "游戏画面左上角好像被挡住了，有消息没读到。": "Le coin supérieur gauche de l'écran du jeu semble masqué ; certains messages n'ont pas été lus.",
+ "游戏画面右上角好像被挡住了，有消息没读到。": "Le coin supérieur droit de l'écran du jeu semble masqué ; certains messages n'ont pas été lus.",
+ "游戏画面左下角好像被挡住了，有消息没读到。": "Le coin inférieur gauche de l'écran du jeu semble masqué ; certains messages n'ont pas été lus.",
+ "游戏画面右下角好像被挡住了，有消息没读到。": "Le coin inférieur droit de l'écran du jeu semble masqué ; certains messages n'ont pas été lus.",
+ "已改为%s。请在游戏里输入 /reload 后生效。": "Modifié : %s. Tapez /reload dans le jeu pour l'appliquer."
 }

@@ -10,7 +10,7 @@
 ChatBridge = {}
 local CB = ChatBridge
 
-CB.VERSION = "2.18"
+CB.VERSION = "2.19"
 CB.COLS, CB.ROWS, CB.CELL, CB.HEADER = 64, 8, 4, 8
 CB.MAX_PAYLOAD = math.floor((CB.COLS * CB.ROWS - CB.HEADER) * 6 / 8) - 5
 CB.HOLD = 0.25          -- 每条消息的色块显示秒数
@@ -216,6 +216,14 @@ strip:Hide()
 
 local cells = {}
 
+-- 色块贴在游戏画面的哪个角。启动器「游戏设置」里选，写进 ChatBridge_Lang.lua 的 ChatBridgeCorner；
+-- 和其他也画色块的插件撞在同一个角时换一个（工单 fed244a3）。电脑上的程序按同一个设置去读。
+local CORNERS = { TOPLEFT = true, TOPRIGHT = true, BOTTOMLEFT = true, BOTTOMRIGHT = true }
+function CB.StripCorner()
+    local c = type(ChatBridgeCorner) == "string" and ChatBridgeCorner:upper() or "TOPLEFT"
+    return CORNERS[c] and c or "TOPLEFT"
+end
+
 local function layout()
     local _, physicalHeight = GetPhysicalScreenSize()
     if not physicalHeight or physicalHeight <= 0 then return end
@@ -223,7 +231,8 @@ local function layout()
     strip:SetScale(768 / physicalHeight)
     strip:SetSize(CB.COLS * CB.CELL, CB.ROWS * CB.CELL)
     strip:ClearAllPoints()
-    strip:SetPoint("TOPLEFT", WorldFrame, "TOPLEFT", 0, 0)
+    local corner = CB.StripCorner()
+    strip:SetPoint(corner, WorldFrame, corner, 0, 0)
 end
 
 local function buildCells()
@@ -582,7 +591,9 @@ local dragging = false   -- 拖动或缩放期间让小程序先把译文藏起�
 local usageMode = false  -- 翻译页当前显示的是「用量」而不是聊天译文
 -- 游戏里不放任何付费相关的东西（暴雪插件政策）：充值、兑换只在电脑上的启动器里做
 local usageButtonLabel = nil
-local GRIP = 16      -- 底板最下面留一条：拖动条 + 右下角缩放角标（小程序不盖这一条）
+local GRIP = 16      -- 底板最下面留一点高度放左下角的缩放角标（小程序不往这里写字）
+-- 翻译页背景的不透明度：右键「翻译」按钮的设置窗口里选（工单 e45f1398、fed244a3）
+CB.BG_LEVELS = { 0.55, 0.80, 1.0 }
 
 -- 游戏自己的窗口（专业、背包、人物、地图、菜单、提示框……）盖到翻译页上时，小程序的译文要先藏起来：
 -- 译文是电脑程序画在游戏上面的一层，不藏就会压在这些窗口上。窗口一关，译文自动回来。
@@ -649,9 +660,10 @@ function CB.PageRect()
     local left, top, width, height = panel:GetLeft(), panel:GetTop(), panel:GetWidth(), panel:GetHeight()
     if not (left and top and width and height and physicalHeight) then return "0" end
     local k = panel:GetEffectiveScale() * physicalHeight / 768
+    -- 后两个数是旧版的「底条位置、底条高度」：2.19 起没有底条，高度报 0，小程序就不再在那里盖遮片
     local rect = string.format("1,%d,%d,%d,%d,%d,%d", floor(left * k + 0.5), floor(physicalHeight - top * k + 0.5),
         floor(width * k + 0.5), floor((height - GRIP) * k + 0.5),
-        floor((height - GRIP) * k + 0.5), floor(GRIP * k + 0.5))
+        floor((height - GRIP) * k + 0.5), 0)
     local card = CB.card
     if card and card:IsShown() then
         local cl, ct, cw, ch = card:GetLeft(), card:GetTop(), card:GetWidth(), card:GetHeight()
@@ -733,8 +745,42 @@ function CB.TogglePage(show)
             print(PREFIX .. L("翻译现在是关着的，不会有译文。输入 /cb on 打开。"))
         elseif paused then
             print(PREFIX .. L("还没有勾选要翻译的频道，不会有译文。右键「翻译」按钮勾选。"))
+        elseif not CB.saidOpenHint then
+            CB.saidOpenHint = true              -- 每次登录只说一次
+            CB.PrintReminder()
         end
     end
+end
+
+-- 提醒：以前写在翻译页底部那条上（程序开着时被它盖住），2.19 起像一条聊天一样打在聊天框里。
+-- 插件不知道电脑上的程序开没开（信号只能从游戏传给程序），所以不说「没开」，只说没有译文时怎么办。
+function CB.PrintReminder()
+    print(PREFIX .. L("译文由电脑上的程序显示。翻译页一直没有译文时，请在电脑上打开 RuneLingo 并点「启动」。"))
+end
+
+-- /cb 里的排障说明：上面那句，加上和其他色块插件冲突时怎么办
+function CB.PrintHelp()
+    CB.PrintReminder()
+    print(PREFIX .. L("如果装了其他也在屏幕角落显示色块的插件，请在程序的「游戏设置」里把色块换到另一个角，再输入 /reload。"))
+end
+
+-- 翻译页背景的不透明度：只认 BG_LEVELS 里的几档，存在 ChatBridgeDB.bgAlpha
+function CB.BgAlpha()
+    local a = ChatBridgeDB and tonumber(ChatBridgeDB.bgAlpha)
+    for _, v in ipairs(CB.BG_LEVELS) do
+        if a and math.abs(a - v) < 0.01 then return v end
+    end
+    return CB.BG_LEVELS[1]
+end
+
+function CB.ApplyBgAlpha()
+    if CB.panelBg then CB.panelBg:SetColorTexture(0, 0, 0, CB.BgAlpha()) end
+end
+
+function CB.SetBgAlpha(a)
+    ChatBridgeDB.bgAlpha = a
+    CB.ApplyBgAlpha()
+    if CB.RefreshSettings then CB.RefreshSettings() end
 end
 
 -- 在「聊天译文」和「用量」两页之间切换。用量内容由小程序画（只显示还能翻多少条）
@@ -742,7 +788,14 @@ function CB.SetUsageMode(on)
     if not panel then return end
     usageMode = on and true or false
     if usageMode and not panel:IsShown() then CB.TogglePage(true) end
-    if usageButtonLabel then usageButtonLabel:SetText(usageMode and L("返回") or L("用量")) end
+    if CB.usageNote then
+        if usageMode then CB.usageNote:Show() else CB.usageNote:Hide() end
+        -- 看用量时那张「翻译程序没开？」卡先收起来，两段字别叠在一起
+        if CB.card then
+            if usageMode then CB.card:Hide() else CB.UpdateCard(true) end
+        end
+    end
+    if usageButtonLabel then usageButtonLabel:SetText(usageMode and L("返回译文") or L("查看用量")) end
     CB.Enqueue("U\t" .. (usageMode and "1" or "0") .. "\t")
     sendRect(true)
 end
@@ -860,24 +913,12 @@ local function buildPage()
     elseif panel.SetMinResize then panel:SetMinResize(180, 90) end
     -- 翻译页自己不能拖：要换位置就拖「翻译」按钮，页面跟着按钮走
 
+    -- 整页一个颜色的黑底，不透明度可以在设置窗口里选（默认和游戏聊天框一样半透明）。
+    -- 2.19 起去掉了底部那条深色带和上面的提示句：状态和排障说明改成打在聊天框里，「用量」挪进右键设置窗口
     local bg = panel:CreateTexture(nil, "BACKGROUND")
     bg:SetAllPoints(panel)
-    bg:SetColorTexture(0, 0, 0, 0.55)                 -- 半透明的黑：和游戏聊天框的底一个样，能透出后面的画面
-
-    -- 底部一条：左下角是缩放角标，右边是「用量」
-    local bar = panel:CreateTexture(nil, "BORDER")
-    bar:SetPoint("BOTTOMLEFT")
-    bar:SetPoint("BOTTOMRIGHT")
-    bar:SetHeight(GRIP)
-    bar:SetColorTexture(0.07, 0.06, 0.05, 1)        -- 不透明：小程序用同色遮片盖住提示（app.py 的 GAME_BAR 要跟着改）
-    local note = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    note:SetPoint("LEFT", bar, "LEFT", 20, 0)
-    note:SetPoint("RIGHT", bar, "RIGHT", -46, 0)
-    note:SetJustifyH("LEFT")
-    note:SetWordWrap(false)
-    -- 这句提示一直画着，但翻译程序开着时会被它的同色遮片盖住，所以只有程序没开时才看得见
-    -- 从 CurseForge 只装了插件的人也要看得懂：没装程序就去官网下载（只给地址，不提钱）
-    note:SetText(L("没开翻译程序？下载 runelingo.com"))
+    CB.panelBg = bg
+    CB.ApplyBgAlpha()
 
     -- 中间的提示卡：比底条那句显眼。还没收到过聊天时才显示（之后页面上有译文，卡就收起来）。
     -- 位置通过翻译页矩形一起发给小程序：程序开着时它在同一位置盖一张同色的卡，写「已连上，等待聊天」，
@@ -900,21 +941,19 @@ local function buildPage()
     cardText:SetText(L("开着的话切回游戏就会显示；还没装去 runelingo.com 下载"))
     CB.card = card
 
+    -- 用量页：用量数字由电脑上的程序画，它开着时整页不透明地盖在这里。程序没开时玩家看到的是这句说明，
+    -- 不然点了「查看用量」什么也不发生（Sen 2026-12-03 试出来的）
+    local usageNote = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    usageNote:SetPoint("LEFT", panel, "LEFT", 18, GRIP / 2)
+    usageNote:SetPoint("RIGHT", panel, "RIGHT", -18, GRIP / 2)
+    usageNote:SetJustifyH("CENTER")
+    usageNote:SetText(L("用量由电脑上的 RuneLingo 程序显示。没有出现的话，请在电脑上打开程序并点「启动」。"))
+    usageNote:Hide()
+    CB.usageNote = usageNote
+
     -- 滚轮翻看之前的译文（译文由小程序显示，这里把滚动转给它）
     panel:EnableMouseWheel(true)
     panel:SetScript("OnMouseWheel", function(_, delta) CB.EnqueueScroll(delta) end)
-
-    local usage = CreateFrame("Button", nil, panel)
-    usage:SetSize(40, GRIP)
-    usage:SetPoint("BOTTOMRIGHT", -4, 0)
-    local usageHover = usage:CreateTexture(nil, "HIGHLIGHT")
-    usageHover:SetAllPoints(usage)
-    usageHover:SetColorTexture(1, 1, 1, 0.12)
-    local usageLabel = usage:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    usageLabel:SetPoint("CENTER")
-    usageLabel:SetText(L("用量"))
-    usageButtonLabel = usageLabel
-    usage:SetScript("OnClick", function() CB.RequestUsage() end)
 
 
     local grip = CreateFrame("Button", nil, panel)
@@ -981,14 +1020,16 @@ local function buildPage()
     pageButton.label:SetPoint("CENTER", 0, 1)
     pageButton:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     pageButton:SetScript("OnClick", function(_, mouseButton)
-        if mouseButton == "RightButton" then CB.ToggleSettings() else CB.TogglePage() end
+        if mouseButton == "RightButton" then CB.ToggleSettings()
+        elseif usageMode and panel:IsShown() then CB.SetUsageMode(false)      -- 在看用量时点一下：回到译文
+        else CB.TogglePage() end
     end)
     pageButton:SetScript("OnEnter", function(self)
         if not GameTooltip then return end
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:AddLine(L("翻译"))
         GameTooltip:AddLine(L("左键：展开 / 收起译文"), 1, 1, 1)
-        GameTooltip:AddLine(L("右键：选择翻译哪些频道"), 1, 1, 1)
+        GameTooltip:AddLine(L("右键：设置频道、背景，查看用量"), 1, 1, 1)
         GameTooltip:AddLine(L("按住拖动：连同翻译页一起换位置"), 1, 1, 1)
         GameTooltip:Show()
     end)
@@ -1049,11 +1090,18 @@ end
 -- 设置窗口：右键「翻译」按钮打开，勾选要翻译哪些频道
 ---------------------------------------------------------------------------
 
-local settings, checkRows = nil, {}
+local settings, checkRows, bgButtons = nil, {}, {}
 
 function CB.RefreshSettings()
     for code, row in pairs(checkRows) do
         if ChatBridgeDB.subs[code] then row.check:Show() else row.check:Hide() end
+    end
+    local current = CB.BgAlpha()
+    for _, b in ipairs(bgButtons) do
+        local on = math.abs(b.level - current) < 0.01
+        -- 选中的那档：金色字、偏暖的底；其余和别的小按钮一样
+        if on then b.bg:SetColorTexture(0.34, 0.26, 0.06, 1) else b.bg:SetColorTexture(0.16, 0.20, 0.28, 1) end
+        if on then b.label:SetTextColor(1, 0.82, 0) else b.label:SetTextColor(1, 1, 1) end
     end
 end
 
@@ -1070,14 +1118,16 @@ local function smallButton(parent, text, width, onClick)
     label:SetPoint("CENTER")
     label:SetText(text)
     b:SetScript("OnClick", onClick)
+    b.bg, b.label = bg, label
     return b
 end
 
 local function buildSettings()
-    local ROW, PAD, WIDTH = 24, 12, 270
+    local ROW, PAD, WIDTH = 24, 12, 284     -- 284：「翻译页背景」那一列要放下五个字，和右边按钮留出间距
+    local BG_ROW = 34                        -- 频道列表下面「翻译页背景」那一行（含上方间距）
     settings = CreateFrame("Frame", "ChatBridgeSettings", UIParent)
     settings:SetFrameStrata("DIALOG")
-    settings:SetSize(WIDTH, PAD * 2 + 26 + #CB.CHANNELS * ROW + 34)
+    settings:SetSize(WIDTH, PAD * 2 + 26 + #CB.CHANNELS * ROW + BG_ROW + 34)
     settings:SetPoint("BOTTOMLEFT", ChatFrame1, "TOPLEFT", 0, 34)
     settings:SetClampedToScreen(true)
     settings:EnableMouse(true)
@@ -1099,6 +1149,14 @@ local function buildSettings()
     local title = settings:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     title:SetPoint("TOPLEFT", PAD, -PAD)
     title:SetText(L("翻译哪些频道"))
+    -- 右上角：查看用量（以前在翻译页底条右边）。用量由电脑上的程序画在翻译页上
+    local usage = smallButton(settings, L("查看用量"), 72, function()
+        CB.RequestUsage()
+        settings:Hide()                      -- 设置窗口盖在翻译页上时程序会先藏起译文，关掉才看得到用量
+    end)
+    usage:SetPoint("TOPRIGHT", -PAD, -(PAD - 3))
+    usageButtonLabel = usage.label
+    usageButtonLabel:SetText(usageMode and L("返回译文") or L("查看用量"))
 
     for i, c in ipairs(CB.CHANNELS) do
         local code = c[1]
@@ -1125,7 +1183,7 @@ local function buildSettings()
     end
 
     local y = PAD
-    local team = smallButton(settings, L("只看队友"), 74, function() CB.ApplyPreset("team") end)
+    local team = smallButton(settings, L("只看队友"), 84, function() CB.ApplyPreset("team") end)
     team:SetPoint("BOTTOMLEFT", PAD, y)
     local all = smallButton(settings, L("全选"), 50, function() CB.ApplyPreset("all") end)
     all:SetPoint("LEFT", team, "RIGHT", 6, 0)
@@ -1133,6 +1191,21 @@ local function buildSettings()
     none:SetPoint("LEFT", all, "RIGHT", 6, 0)
     local close = smallButton(settings, L("关闭"), 48, function() settings:Hide() end)
     close:SetPoint("BOTTOMRIGHT", -PAD, y)
+
+    -- 翻译页背景：三档不透明度。调成不透明后，翻译页盖在游戏聊天框上时就看不到下面的字。
+    -- 和下面一排对成网格：标题占「只看队友」那一列，三个按钮分别对齐「全选」「全不选」「关闭」
+    local bgTitle = settings:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    bgTitle:SetPoint("LEFT", team, "LEFT", 0, 22 + 8)
+    bgTitle:SetText(L("翻译页背景"))
+    local names = { L("半透明"), L("较深"), L("不透明") }
+    local below, widths = { all, none, close }, { 50, 56, 48 }   -- 宽度和下面那三个按钮一样
+    for i, level in ipairs(CB.BG_LEVELS) do
+        local col = below[i]
+        local b = smallButton(settings, names[i], widths[i], function() CB.SetBgAlpha(level) end)
+        b.level = level
+        b:SetPoint("BOTTOMLEFT", col, "TOPLEFT", 0, 8)
+        bgButtons[#bgButtons + 1] = b
+    end
 
     settings:Hide()
     CB.RefreshSettings()
@@ -1189,6 +1262,7 @@ events:SetScript("OnEvent", function(_, event, ...)
         if not CB.saidLoaded then            -- 每次过加载画面（进副本、换大陆）都会到这里：这句只在登录 / 重载后说一次
             CB.saidLoaded = true
             print(PREFIX .. L("已加载。点「翻译」看译文（按钮和翻译页都能拖）；打中文后按 Ctrl+T 翻成英文。/cb 看更多。"))
+            CB.PrintReminder()
         end
         if not ChatBridgeDB.welcomed then        -- 第一次装：说清楚还要一个电脑程序（CurseForge 上只有插件）
             ChatBridgeDB.welcomed = true
@@ -1267,7 +1341,10 @@ SlashCmdList.CHATBRIDGE = function(msg)
         print(PREFIX .. L("正在翻译的频道: ") .. (#names > 0 and table.concat(names, L("、")) or L("无"))
             .. L("（右键聊天框上的「翻译」按钮可以改）"))
         print(PREFIX .. L("发消息: 聊天框里打中文，按 Ctrl+T（或末尾打 ;;），等一下再 Ctrl+V、回车。"))
+        local cornerNames = { TOPLEFT = L("左上角"), TOPRIGHT = L("右上角"), BOTTOMLEFT = L("左下角"), BOTTOMRIGHT = L("右下角") }
+        print(PREFIX .. L("色块位置: ") .. cornerNames[CB.StripCorner()] .. L("（在电脑程序的「游戏设置」里改）"))
         print(PREFIX .. L("命令: /cb config | /cb usage | /cb account | /cb page | /cb reset | /cb team | /cb all | /cb test | /cb on | /cb off"))
+        CB.PrintHelp()
         print(PREFIX .. L("翻译由电脑上的免费程序完成，下载：runelingo.com"))
     end
 end

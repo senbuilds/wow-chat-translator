@@ -524,7 +524,10 @@ def running_flavor(game_exe):
     return None, None
 
 
-def link_diagnosis(st, game_dir, flavor, installed_at, off_chars):
+CORNER_NAMES = {"TOPLEFT": "左上角", "TOPRIGHT": "右上角", "BOTTOMLEFT": "左下角", "BOTTOMRIGHT": "右下角"}
+
+
+def link_diagnosis(st, game_dir, flavor, installed_at, off_chars, corner="TOPLEFT"):
     """找到了游戏窗口、但没收到插件信号时，最可能的原因。按把握从大到小判断，返回 (代号, 给用户看的一句话)。
     st：翻译进程写的状态（app.Overlay._write_status）；installed_at：插件装进游戏的时间；off_chars：把插件关掉的角色。
     代号：min 游戏最小化 / flavor 开的不是装了插件的那个游戏 / restart 游戏比插件先开 /
@@ -541,8 +544,9 @@ def link_diagnosis(st, game_dir, flavor, installed_at, off_chars):
         return "restart", "游戏是在安装插件之前打开的，插件还没有加载。请完全退出游戏，再重新打开。"
     hint, lasted = st.get("hint"), st.get("hint_for") or 0
     if (st.get("partial") or 0) >= 2:                  # 色块的识别标记出现过两次以上，但内容一直读不出来
-        return "covered", ("插件的信号被挡住了：请移开盖在游戏窗口左上角的东西（其他窗口、帧数显示、录屏工具），"
-                           "并关闭画面滤镜和 HDR。")
+        text = ("插件的信号被挡住了：请移开盖在游戏画面%s的东西（其他窗口、帧数显示、录屏工具、其他插件的色块），"
+                "并关闭画面滤镜和 HDR。也可以在「游戏设置」里把色块换到另一个角。")
+        return "covered", text % i18n.t(CORNER_NAMES.get(corner, CORNER_NAMES["TOPLEFT"]))
     if hint == "black" and lasted >= 5:
         return "black", "读到的游戏画面是黑的。如果已经进入游戏世界，请在游戏的图形设置里把显示模式改成「窗口化（全屏）」。"
     if off_chars:
@@ -770,8 +774,10 @@ class Launcher:
         self.flavor = tk.StringVar()                          # 游戏里的文件夹名（_forever_ 等），程序用这个
         self.flavor_label = tk.StringVar()                    # 下拉框里给人看的名字
         self.flavor_menu = tk.OptionMenu(row, self.flavor_label, "")
+        # 宽度按最长的版本名（英文的 World of Warcraft Forever 比中文长，16 个字宽会被截掉两头）
+        flavor_width = min(26, max(16, max(len(i18n.t(n)) for n in FLAVOR_NAMES.values()) + 1))
         self.flavor_menu.configure(bg=SEC, fg=TEXT, activebackground=SEC_HOVER, activeforeground=WHITE, relief="flat",
-                                   highlightthickness=1, highlightbackground=EDGE, font=(FONT, 9), width=16)
+                                   highlightthickness=1, highlightbackground=EDGE, font=(FONT, 9), width=flavor_width)
         self.flavor_menu["menu"].configure(bg=SEC, fg=TEXT, activebackground=BTN, activeforeground=WHITE, font=(FONT, 9))
         self.flavor_menu.pack(side="left")
         WowButton(row, "浏览…", self.browse, width=6).pack(side="right")
@@ -793,6 +799,27 @@ class Launcher:
         self.addon_label.pack(side="left", fill="x", expand=True)
         self.addon_button = WowButton(row, "安装插件", self.install_addon, width=8)
         self.addon_button.pack(side="right")
+        # 色块位置：和其他也画色块的插件撞在同一个角时换一个角（工单 fed244a3）。插件和翻译进程都跟着改
+        tk.Frame(gb, bg=LINE_SOFT, height=1).pack(fill="x", pady=(int(12 * k), int(10 * k)))
+        row = tk.Frame(gb, bg=BG)
+        row.pack(fill="x")
+        tk.Label(row, text="色块位置", bg=BG, fg=DIM, font=(FONT, 9), anchor="w").pack(side="left")
+        self.corner_label = tk.StringVar(value=i18n.t(CORNER_NAMES[app.strip_corner(self.cfg)]))
+        self.corner_menu = tk.OptionMenu(row, self.corner_label, "")
+        self.corner_menu.configure(bg=SEC, fg=TEXT, activebackground=SEC_HOVER, activeforeground=WHITE, relief="flat",
+                                   highlightthickness=1, highlightbackground=EDGE, font=(FONT, 9), width=10)
+        self.corner_menu["menu"].configure(bg=SEC, fg=TEXT, activebackground=BTN, activeforeground=WHITE, font=(FONT, 9))
+        self.corner_menu["menu"].delete(0, "end")
+        for corner in app.STRIP_CORNERS:
+            self.corner_menu["menu"].add_command(label=i18n.t(CORNER_NAMES[corner]),
+                                                 command=lambda c=corner: self.set_corner(c))
+        self.corner_menu.pack(side="right")
+        self.corner_note = tk.Label(gb, text="插件在游戏画面的这个角显示一小条色块，程序从这里读取聊天。"
+                                             "如果和其他插件的色块重叠，请换一个角，然后在游戏聊天框输入 /reload。",
+                                    bg=BG, fg=DIM, font=(FONT, 9), anchor="w", justify="left", wraplength=int(350 * k))
+        self.corner_note.pack(fill="x", pady=(int(6 * k), 0))
+        # 固定窗口宽度：提示文字换行位置不同时，窗口不跟着变宽变窄
+        tk.Frame(gb, bg=BG, width=int(360 * k), height=1).pack()
 
         game = self.settings.get("game_dir") or find_game_dir()
         self.set_game_dir(game, self.settings.get("flavor"))
@@ -932,7 +959,7 @@ class Launcher:
             if time.time() - getattr(self, "_off_checked", 0) > 15:        # 别每秒扫硬盘
                 self._off_checked, self._off_chars = time.time(), disabled_characters(self.game_dir, self.flavor.get())
             code, text = link_diagnosis(st, self.game_dir, self.flavor.get(), self.addon_installed_at(),
-                                        getattr(self, "_off_chars", []))
+                                        getattr(self, "_off_chars", []), app.strip_corner(self.cfg))
             addon = TODO + (text, TEXT, ("装到这个游戏", self.use_running_game) if code == "flavor" else None)
         else:
             addon = WAIT + ("插件已装好，打开游戏后自动连接。", DIM, None)
@@ -1168,7 +1195,9 @@ class Launcher:
         if not os.path.isdir(os.path.dirname(target)):
             return False
         text = ('-- Written by the launcher: UI language of the addon ("hans", "hant", "en", "ru" ...). nil = follow the game client.\n'
-                'ChatBridgeLang = "%s"\n' % (i18n.mode() if i18n.ui() == "zh" else i18n.ui()))
+                'ChatBridgeLang = "%s"\n' % (i18n.mode() if i18n.ui() == "zh" else i18n.ui())
+                + "-- Which corner of the game screen the colour strip sits in (chosen in the launcher's game settings).\n"
+                'ChatBridgeCorner = "%s"\n' % app.strip_corner(self.cfg))
         try:
             with open(target, encoding="utf-8") as f:
                 if f.read() == text:
@@ -1181,6 +1210,23 @@ class Launcher:
             return True
         except OSError:
             return False
+
+    def set_corner(self, corner):
+        """换色块位置：存进配置（翻译进程按它读）、写进插件（游戏里 /reload 后生效）、翻译在跑就重启一下。"""
+        if corner == app.strip_corner(self.cfg):
+            return
+        self.cfg["strip_corner"] = corner
+        app.save_config(self.cfg, only=("strip_corner",))
+        self.corner_label.set(i18n.t(CORNER_NAMES[corner]))
+        written = self.write_addon_lang()
+        diaglog.note("corner", v=corner, written=bool(written))
+        self.restart_overlay()
+        if written:
+            self.corner_note.configure(text="已改为%s。请在游戏里输入 /reload 后生效。"
+                                       % i18n.t(CORNER_NAMES[corner]), fg=GOOD)
+        else:
+            self.corner_note.configure(text="已改为%s，但没能写进游戏里的插件。请先在上面装好插件，再选一次。"
+                                       % i18n.t(CORNER_NAMES[corner]), fg=WARN)
 
     def change_langs(self):
         """换语言：记一笔「要重新选」，然后重新打开启动器——它一起来就先弹那两步（翻译在跑就接着跑）。"""
@@ -1261,8 +1307,14 @@ class Launcher:
         if on:
             self.run_hint.configure(text=self.STUCK_TEXT[phase][1] if stuck else "窗口可以最小化，别关")
         elif self.proc is not None:
+            dup = self.proc.returncode == app.ALREADY_RUNNING_EXIT
             self.proc = None
-            self.run_hint.configure(text="已停止。点「启动」继续翻译，下次打开程序会自动启动")
+            if dup:
+                # 后台已经有一个翻译进程（上一次的没退干净）：新起的这个自己退了。说清楚，不然用户只看到「未启动」
+                diaglog.note("dup_start")
+                self.run_hint.configure(text="后台已有一个翻译程序在运行，这次没有启动。请稍后再试，或重新启动电脑。")
+            else:
+                self.run_hint.configure(text="已停止。点「启动」继续翻译，下次打开程序会自动启动")
         elif (not self.run_hint.cget("text") or self.run_hint.cget("text") == i18n.t("窗口可以最小化，别关")
               or self.run_hint.cget("text") in [i18n.t(v[1]) for v in self.STUCK_TEXT.values()]):
             self.run_hint.configure(text="启动中…" if self.settings.get("auto_start", True) else "每次玩之前点「启动」")
