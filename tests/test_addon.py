@@ -408,8 +408,8 @@ def main():
 
     # 版本号：插件和 toc 一致
     with open(os.path.join(ROOT, "addon", "ChatBridge", "ChatBridge.toc"), encoding="utf-8") as f:
-        assert "## Version: 2.19\n" in f.read()
-    assert lua.eval("ChatBridge.VERSION") == b"2.19"
+        assert "## Version: 2.20\n" in f.read()
+    assert lua.eval("ChatBridge.VERSION") == b"2.20"
     # /rl 是很多玩家和插件给 /reload 用的简写：不能占（2.17 占过，工单 51020b1e）
     cmds = [lua.eval("SLASH_CHATBRIDGE%d" % i) for i in range(1, 6)]
     assert b"/rl" not in cmds and b"/cb" in cmds and b"/runelingo" in cmds, cmds
@@ -649,7 +649,7 @@ def main():
     lua.eval("ChatBridge.Announce")()
     before = len(seen)
     pump(5.0)
-    assert out(before) == ["@\t2.19\tSenhu"] * 2, out(before)      # 位置发不了，「我在线」照发
+    assert out(before) == ["@\t2.20\tSenhu"] * 2, out(before)      # 位置发不了，「我在线」照发
     lua.execute(b"ChatBridge.PageRect = realPageRect; "
                 b"for _, f in ipairs(frames) do if f.name == 'ChatBridgePanel' then f.l = 210 end end")
     pump(1.0)
@@ -690,6 +690,9 @@ def main():
     assert rounds in (2, 3) and sum(p.startswith(b"W\t1,") for p in beat) == rounds and len(beat) == 2 * rounds, beat
     lua.execute(b"ChatBridge.BEAT_EVERY = 1e9")
     # 自己先说话：等待卡也收起来（电脑程序会把这句显示在翻译页里，卡不能盖在上面）
+    # 2.20：半小时内聊过也照样显示等待卡（只看这次登录后收没收到过聊天）
+    lua.execute(b"ChatBridge.sawChat = false; ChatBridgeDB.lastChatAt = 1e12; ChatBridge.UpdateCard()")
+    assert lua.eval("ChatBridge.CardWanted()") is True, "刚聊过、重载后再打开：等待卡也要出现"
     lua.execute(b"ChatBridge.sawChat = false; ChatBridgeDB.lastChatAt = nil; ChatBridge.UpdateCard()")
     assert lua.eval("ChatBridge.CardWanted()") is True
     say(b"my first line", b"Senhu-Ethereum", b"Player-1-ME")

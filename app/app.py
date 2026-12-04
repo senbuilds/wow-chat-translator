@@ -1262,14 +1262,14 @@ class Relay:
 BACKLOG_MAX, BACKLOG_SECONDS = 12, 8.0
 
 
-CARD_QUIET = 1790          # 秒。插件的规矩：收到别人的聊天后 30 分钟（1800 秒）内不显示等待卡
-
-
-def card_wanted(other_chat_at, now):
-    """插件说等待卡在，程序要不要跟着盖上自己的那张。程序自己按插件同一条规矩再判断一次：刚显示过别人说的话
-    就不盖。只听插件的话，「把卡收起来」那条位置消息一漏读，卡就一直盖在译文上（2026-11-28 Sen 截图）。
-    开场那句、「已连上游戏」这些程序自己的提示不算聊天：那时插件的卡还在，不盖的话会透出「翻译程序没开？」。"""
-    return other_chat_at is None or now - other_chat_at >= CARD_QUIET
+def card_wanted(other_chat_at, card_since):
+    """插件说等待卡在，程序要不要跟着盖上自己的那张。
+    插件 2.19 起：每次登录 / 重载后翻译页上都有这张卡，直到插件收到这次的第一条聊天。程序这边的规矩跟它对上：
+    卡（重新）出现以后还没显示过别人说的话，就盖；显示过了就不盖——插件那时也已经收起卡了，
+    哪怕「收卡」那条位置消息漏读，也不会一直盖在译文上（2026-11-28 Sen 截图的问题）。
+    card_since：这一次卡出现的时间；other_chat_at：最近一次显示别人说的话的时间（time.monotonic()）。
+    开场那句、「已连上游戏」这些程序自己的提示不算聊天。"""
+    return other_chat_at is None or card_since is None or other_chat_at < card_since
 
 
 def backlog_skip(waiting, waited):
@@ -1400,6 +1400,12 @@ class Overlay:
         self.account_win = None
         self.no_balance_told = False
         self.dock = cfg.get("dock_rect")         # [显示?, 左, 上, 宽, 高]，相对游戏窗口，物理像素
+        # 刚启动时不按上次记下的位置显示：重开游戏后翻译页可能挪了，按旧位置画，字会落到别处（Sen 2026-12-04
+        # 截图：画到了下面的聊天框上）。等插件发来这一次的位置再显示（插件每 5 秒重发一次）。
+        if self.dock:
+            self.dock = [False] + list(self.dock[1:])
+        self.card_since = None                   # 插件的等待卡这一次是什么时候出现的（见 card_wanted）
+        self.card_in_rect = False
         self.layout_saved = self._layout_key()   # 上次存盘时的窗口位置：没变就不重复写配置文件
         self.docked = None
         self.placed = None
@@ -1570,7 +1576,7 @@ class Overlay:
                 card = None
                 if len(dock) >= 11 and dock[9] > 0 and dock[10] > 0:
                     card = (dock[7] - pad, dock[8] - pad, dock[9], dock[10])
-                if card and not card_wanted(self.other_chat_at, time.monotonic()):
+                if card and not card_wanted(self.other_chat_at, self.card_since):
                     card = None
                 # 用量页一律不透明、整页盖住：插件在用量页底下写着「用量由电脑上的程序显示……」（程序没开时
                 # 玩家看到的就是这句，2.19 起），另外「翻译程序没开？」那张卡也可能在底下。等待卡不盖在用量数字上。
@@ -1800,6 +1806,10 @@ class Overlay:
         """插件发来翻译页的位置："1,左,上,宽,高" 或 "0"（没显示）。"""
         nums = [int(n) for n in spec.split(",") if n.strip().lstrip("-").isdigit()]
         before = list(self.dock) if self.dock else None
+        has_card = len(nums) == 11 and nums[0] == 1 and nums[9] > 0 and nums[10] > 0
+        if has_card and not self.card_in_rect:
+            self.card_since = time.monotonic()  # 卡（重新）出现了：重新开始盖，直到下一条别人说的话
+        self.card_in_rect = has_card
         if len(nums) in (5, 7, 11) and nums[0] == 1 and nums[3] > 0 and nums[4] > 0:
             self.dock = [True] + nums[1:]       # 新插件多带：底条顶边位置、底条高度；再多 4 个是中间提示卡
         elif self.dock:
@@ -2391,9 +2401,10 @@ def overlay_selfcheck(ov):
     ov._handle(("usage_mode", False))
     settle(card_rect)
     note(placed(ov.log) and not placed(ov.usage_view) and placed(ov.card_cover), "点「返回」：回到聊天记录")
-    ov.other_chat_at = time.monotonic() - CARD_QUIET - 5
+    ov.other_chat_at = time.monotonic() - 1
+    settle(no_card)
     settle(card_rect)
-    note(placed(ov.card_cover), "半小时没人说话（插件那边会重新显示卡）：重新跟着插件")
+    note(placed(ov.card_cover), "重载界面后插件的卡重新出现（之前有人说过话）：程序重新盖上")
     ov.other_chat_at = time.monotonic()
     ov._handle(("chat", "P", "Bob", "lf1m tank", None, "连不上翻译服务", None))
     note("lf1m tank" in text() and "没翻出来：连不上翻译服务" in text(), "没翻出来：显示原文和原因")

@@ -3,6 +3,12 @@
 程序安装包在官网下载：<https://runelingo.com>（启动器里点「检查更新」可以直接升级）。游戏插件也在 [CurseForge](https://www.curseforge.com/wow/addons/chatbridge-translator)。
 日期按 UTC。改名前的版本叫 ChatBridge / 魔兽聊天翻译。
 
+## 2.0.7 / 插件 2.20（2026-12-04）
+- 每次登录或重载后打开翻译页，在收到第一条聊天之前，页中间都会显示提示卡，写明要在电脑上打开 RuneLingo 并点「启动」。以前 30 分钟内收到过聊天就不显示，程序没开时也看不到任何提示。程序开着时，这张卡会被程序自己的「已连上」提示盖住。
+- 修正：重新打开游戏后翻译页位置变了，刚点「启动」时译文会先显示在上次的位置（例如下面的聊天框上）。现在程序等插件发来这一次的位置再显示，插件每 5 秒发一次位置。
+- 游戏插件列表里显示 RuneLingo 的图标。
+- Each time the translation page is opened, a notice asks you to open RuneLingo on your computer and click Start until the first message arrives. Fixed translations briefly appearing at the old page position right after clicking Start. The addon now has an icon in the addon list.
+
 ## 2.0.6 / 插件 2.19（2026-12-04）
 - 色块位置可以选：启动器「游戏设置」里新增「色块位置」，可选游戏画面的左上角、右上角、左下角或右下角（默认左上角）。如果装了其他也在屏幕角落显示色块的插件，两条色块重叠时程序会读不到，换一个角即可。改完要在游戏里输入 /reload。
 - 翻译页背景可以选三档：右键聊天框上的「翻译」按钮，在设置窗口里选半透明（和以前一样）、较深或不透明。选不透明后，翻译页盖在游戏聊天框上时不会再透出下面的文字。

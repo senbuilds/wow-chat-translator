@@ -10,7 +10,7 @@
 ChatBridge = {}
 local CB = ChatBridge
 
-CB.VERSION = "2.19"
+CB.VERSION = "2.20"
 CB.COLS, CB.ROWS, CB.CELL, CB.HEADER = 64, 8, 4, 8
 CB.MAX_PAYLOAD = math.floor((CB.COLS * CB.ROWS - CB.HEADER) * 6 / 8) - 5
 CB.HOLD = 0.25          -- 每条消息的色块显示秒数
@@ -678,11 +678,11 @@ end
 
 local lastRectAt = -100
 
+-- 2.20 起：每次登录 / 重载后打开翻译页都显示，直到这次收到第一条聊天（Sen 2026-12-04：打开就要有提示）。
+-- 以前「30 分钟内聊过就不显示」，结果白天用过以后再打开，程序没开也什么都看不到。
+-- 程序那边：看到卡重新出现就重新盖上（见 app.py card_wanted），不会再把卡露在译文上。
 function CB.CardWanted()
-    if CB.sawChat then return false end
-    local last = ChatBridgeDB and ChatBridgeDB.lastChatAt
-    if last and time and time() - last < 1800 then return false end
-    return true
+    return not CB.sawChat
 end
 
 function CB.UpdateCard(quiet)
@@ -932,13 +932,22 @@ local function buildPage()
     cardBg:SetColorTexture(0.07, 0.06, 0.05, 1)
     local cardTitle = card:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     cardTitle:SetPoint("TOP", card, "TOP", 0, -9)
-    cardTitle:SetText(L("翻译程序没开？"))
+    cardTitle:SetText(L("还没有连上翻译程序"))
     local cardText = card:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     cardText:SetPoint("TOP", cardTitle, "BOTTOM", 0, -5)
     cardText:SetPoint("LEFT", card, "LEFT", 8, 0)
     cardText:SetPoint("RIGHT", card, "RIGHT", -8, 0)
-    -- 游戏不在前台（切出去打字）时程序会把遮片藏起来，这张卡就露出来了：别说死「没开」
-    cardText:SetText(L("开着的话切回游戏就会显示；还没装去 runelingo.com 下载"))
+    cardText:SetText(L("请在电脑上打开 RuneLingo 并点「启动」，译文会显示在这里。"))
+    -- 翻译页拉窄时第二行会折成两行：卡的高度跟着字走，不让字跑出卡外
+    local function fitCard()
+        local h1 = cardTitle.GetStringHeight and cardTitle:GetStringHeight()
+        local h2 = cardText.GetStringHeight and cardText:GetStringHeight()
+        if type(h1) == "number" and type(h2) == "number" and h1 > 0 and h2 > 0 then
+            card:SetHeight(math.max(52, math.ceil(9 + h1 + 5 + h2 + 9)))
+        end
+    end
+    card:SetScript("OnSizeChanged", fitCard)
+    fitCard()
     CB.card = card
 
     -- 用量页：用量数字由电脑上的程序画，它开着时整页不透明地盖在这里。程序没开时玩家看到的是这句说明，
@@ -1046,9 +1055,10 @@ end
 -- 隔 1 秒和 4 秒各补发一次「我在线」和翻译页位置。
 local announceIn = {}
 -- 翻译页位置、是不是在用量页，平时只在变了的时候发一次。电脑程序要是那一刻没读到（被挡住、还没启动、
--- 你重载了界面），两边就对不上：译文画在旧位置、等待卡不收、「用量」要点两次。所以每 20 秒重发一次，
--- 对不上最多 20 秒自己就好。
-CB.BEAT_EVERY = 20
+-- 你重载了界面），两边就对不上：译文画在旧位置、等待卡不收、「用量」要点两次。所以定时重发。
+-- 2.20 起从 20 秒改成 5 秒：程序刚点「启动」时要等这一发才知道翻译页在哪（它不再用上次记下的位置，
+-- 重开游戏后翻译页可能挪了，Sen 2026-12-04 截图：字画到了下面的聊天框上），等太久像没反应。
+CB.BEAT_EVERY = 5
 local beatTimer = 0
 
 function CB.Announce()
