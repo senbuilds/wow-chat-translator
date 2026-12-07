@@ -13,6 +13,11 @@ Formerly **ChatBridge**. Website and download: <https://runelingo.com/en/> · [C
 Guides: [Set up the WoW Forever chat translator in 3 minutes](https://runelingo.com/en/guide/wow-forever-chat-translator.html) ·
 [WoW chat slang in Chinese, Korean and Russian](https://runelingo.com/en/guide/wow-chat-slang-chinese-korean-russian.html)
 
+Guides in other languages: [한국어](https://runelingo.com/ko/guide/) · [Русский](https://runelingo.com/ru/guide/) ·
+[Deutsch](https://runelingo.com/de/guide/) · [Français](https://runelingo.com/fr/guide/) ·
+[Español](https://runelingo.com/es/guide/) · [Português](https://runelingo.com/pt/guide/) ·
+[Italiano](https://runelingo.com/it/guide/) · [简体中文](https://runelingo.com/guide/) · [繁體中文](https://runelingo.com/hant/guide/)
+
 - **All 9 client languages**: Simplified Chinese, Traditional Chinese, English, Korean, German, French, Spanish, Portuguese,
   Italian and Russian. Any language can be translated into any other.
 - **Open source, GPL-3.0**: the in-game addon, the Windows program and the installer scripts are all in this repository.
