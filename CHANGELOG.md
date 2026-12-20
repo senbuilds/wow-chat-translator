@@ -1,7 +1,7 @@
 # 更新日志 · Changelog
 
 程序安装包在官网下载：<https://runelingo.com>（启动器里点「检查更新」可以直接升级）。游戏插件也在 [CurseForge](https://www.curseforge.com/wow/addons/chatbridge-translator)。
-日期按 UTC。改名前的版本叫 ChatBridge / 魔兽聊天翻译。
+日期按 UTC。
 
 ## 2.2.12（2026-12-20）
 
@@ -166,7 +166,7 @@
 - The app now uses runelingo.com; translation starts automatically when the app opens.
 
 ## 2.0.0 / 插件 2.17（2026-12-01）
-- 改名为 RuneLingo（原名 ChatBridge / 魔兽聊天翻译）。安装目录、配置、余额都不变，旧版点「检查更新」即可升级。
+- 改名为 RuneLingo。安装目录、配置、余额都不变，旧版点「检查更新」即可升级。
 - 支持魔兽世界全部 9 种客户端语言互译：简体中文、繁体中文、英语、韩语、德语、法语、西班牙语、葡萄牙语、意大利语、俄语。
 - 第一次打开时选择「我的语言」和「服务器语言」；程序和游戏内插件的界面跟随你选择的语言。
 - 新官网 <https://runelingo.com>，有 10 种语言的页面。
@@ -205,7 +205,7 @@
 
 ## 1.4.3 · 插件 2.12（2026-11-28）
 - 「反馈问题」变成工单：不用再留邮箱。我们会在 48 小时内在这里回复；有回复时，启动器的「反馈问题」会变红，游戏里的翻译页也会提示。看到回复后可以接着说。以前在程序里提交过的反馈也能看到回复。
-- 哪个角色没启用 ChatBridge 插件，启动器会直接说是哪个角色、怎么打开。
+- 哪个角色没启用插件，启动器会直接说是哪个角色、怎么打开。
 - 翻译页等待聊天时说明：综合 / 交易频道默认不翻，右键「翻译」按钮可以勾上。
 - 插件：切出游戏时露出来的提示卡不再一口咬定「翻译程序没开」。
 - Feedback is now a ticket: no e-mail needed; we reply inside the app within 48 hours (the launcher and the in-game page tell you). The launcher names any character with the addon disabled.
@@ -260,7 +260,7 @@
 - The addon is installed automatically on first launch.
 
 ## 1.3.0（2026-11-25）
-- 启动器换了新界面：ChatBridge 标题、状态条、余额和游戏两张卡片；兑换和游戏设置放进小窗口。
+- 启动器换了新界面：标题、状态条、余额和游戏两张卡片；兑换和游戏设置放进小窗口。
 - New launcher layout.
 
 ## 1.2.9（2026-11-25）
@@ -273,7 +273,7 @@
 - In-app feedback with optional diagnostics; anonymous connection status; new look.
 
 ## 1.2.7（2026-11-24）
-- 新电脑可以领取免费 200 条（30 天内有效）；正式名称 ChatBridge Translator。
+- 新电脑可以领取免费 200 条（30 天内有效）。
 - Free 200-line trial for new PCs.
 
 ## 1.2.6 · 插件 2.7（2026-11-16）
