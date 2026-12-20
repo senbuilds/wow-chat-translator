@@ -4,10 +4,12 @@
 """
 import tkinter as tk
 
+import plat
+
 BG, CARD, EDGE, LINE = "#170e09", "#24170f", "#4a3b30", "#2e2119"
 GOLD, TEXT, DIM, WHITE = "#edaf00", "#ebdec2", "#b1997f", "#ffffff"
 BTN, BTN_HOVER, SEC, SEC_HOVER = "#aa2409", "#c22c0c", "#2a1e15", "#3a2a1d"
-FONT = "Microsoft YaHei UI"
+FONT = plat.FONT
 
 # (代码, 列表里显示的名字, 中文的简繁)。中文分两行，其余一种语言一行
 CHOICES = [("zh", "简体中文", "hans"), ("zh", "繁體中文", "hant"), ("en", "English", None), ("ko", "한국어", None),
@@ -68,12 +70,12 @@ class FirstRun:
         self.root.resizable(False, False)
         if icon:
             try:
-                self.root.iconbitmap(icon)
+                plat.set_icon(self.root, icon)
             except tk.TclError:
                 pass
         self.pick = next((i for i, c in enumerate(CHOICES) if c[0] == guess and (c[2] in (None, variant) or not variant)), 2)
         self.server = server
-        self.k = self.root.winfo_fpixels("1i") / 96.0          # 系统缩放：像素尺寸要跟着放大，字体 Tk 自己会放大
+        self.k = plat.ui_scale(self.root)          # 系统缩放：像素尺寸要跟着放大，字体 Tk 自己会放大
         self.col = int(230 * self.k)                           # 一列选项的宽度；两步的窗口一样宽，切换时不跳
         self.body = tk.Frame(self.root, bg=BG, padx=int(28 * self.k), pady=int(22 * self.k))
         self.body.pack(fill="both", expand=True)

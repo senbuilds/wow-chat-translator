@@ -1,4 +1,4 @@
--- ChatBridge: 把收到的聊天编码成屏幕左上角的一小块色块，游戏外的翻译小程序读屏解码。
+-- ChatBridge: 把收到的聊天编码成屏幕角落的一小块色块，游戏外的翻译小程序读屏解码。
 -- 插件不联网、不发消息、不读写任何游戏外的东西。
 --
 -- 色块协议（必须和小程序 codec.py 保持一致）：
@@ -10,8 +10,9 @@
 ChatBridge = {}
 local CB = ChatBridge
 
-CB.VERSION = "2.20"
+CB.VERSION = "2.26"
 CB.COLS, CB.ROWS, CB.CELL, CB.HEADER = 64, 8, 4, 8
+CB.VCOLS = 8      -- 竖着放时每行几格（2.24 起）
 CB.MAX_PAYLOAD = math.floor((CB.COLS * CB.ROWS - CB.HEADER) * 6 / 8) - 5
 CB.HOLD = 0.25          -- 每条消息的色块显示秒数
 CB.MAX_QUEUE = 30
@@ -215,13 +216,26 @@ strip:SetFrameLevel(9000)
 strip:Hide()
 
 local cells = {}
+CB.INSET = 12     -- 色块离画面边缘的物理像素，必须和 app.py 的 STRIP_INSET 一样
+-- 处理聊天、画色块时出过几次错。以前出错只在调试模式下打印，游戏更新改了接口的话每条聊天都会静默丢掉、
+-- 两边却都显示「已连接」。现在随心跳把次数报给电脑程序（见下面的 "U" 消息），由它提示用户并写进排障记录。
+CB.errors = 0
 
 -- 色块贴在游戏画面的哪个角。启动器「游戏设置」里选，写进 ChatBridge_Lang.lua 的 ChatBridgeCorner；
 -- 和其他也画色块的插件撞在同一个角时换一个（工单 fed244a3）。电脑上的程序按同一个设置去读。
 local CORNERS = { TOPLEFT = true, TOPRIGHT = true, BOTTOMLEFT = true, BOTTOMRIGHT = true }
+
+-- 色块横着放还是竖着放。电脑程序 2.2.8 起装插件时在 ChatBridge_Lang.lua 里写 ChatBridgeLayout = "V"：
+-- 竖着（8 列 x 64 行），默认贴在右下角。没写（从 CurseForge 单独更新的插件、或者旧版程序装的）就照旧横着、默认左上角，
+-- 这样旧版程序也读得到。电脑程序两种都会试。
+function CB.Vertical()
+    return ChatBridgeLayout == "V"
+end
+
 function CB.StripCorner()
-    local c = type(ChatBridgeCorner) == "string" and ChatBridgeCorner:upper() or "TOPLEFT"
-    return CORNERS[c] and c or "TOPLEFT"
+    local default = CB.Vertical() and "BOTTOMRIGHT" or "TOPLEFT"
+    local c = type(ChatBridgeCorner) == "string" and ChatBridgeCorner:upper() or default
+    return CORNERS[c] and c or default
 end
 
 local function layout()
@@ -229,10 +243,36 @@ local function layout()
     if not physicalHeight or physicalHeight <= 0 then return end
     -- 无父框体 + 这个缩放 => 1 个单位正好是 1 个物理像素
     strip:SetScale(768 / physicalHeight)
-    strip:SetSize(CB.COLS * CB.CELL, CB.ROWS * CB.CELL)
-    strip:ClearAllPoints()
+    local vertical = CB.Vertical()
     local corner = CB.StripCorner()
-    strip:SetPoint(corner, WorldFrame, corner, 0, 0)
+    local top = corner:find("TOP") ~= nil
+    if vertical then
+        strip:SetSize(CB.VCOLS * CB.CELL, CB.COLS * CB.ROWS / CB.VCOLS * CB.CELL)   -- 最长时 8 x 64 格；每条消息按长短再改高度（paint）
+    else
+        strip:SetSize(CB.COLS * CB.CELL, CB.ROWS * CB.CELL)
+    end
+    -- 竖着（2.24 起）：每行 8 格，一行一行往外排，第 0 行贴着角落那条边：靠上的角从上往下排，靠下的角从下往上排。
+    -- 这样消息短的时候色块只有几行高，第一格的位置却不随长短变，电脑程序不用先知道消息多长。
+    -- 横着（旧版程序用的）：64 x 8 格，从左上往右排，大小不变。
+    for i = 0, CB.COLS * CB.ROWS - 1 do
+        local t = cells[i]
+        if t then
+            t:ClearAllPoints()
+            if not vertical then
+                t:SetPoint("TOPLEFT", strip, "TOPLEFT", (i % CB.COLS) * CB.CELL, -floor(i / CB.COLS) * CB.CELL)
+            elseif top then
+                t:SetPoint("TOPLEFT", strip, "TOPLEFT", (i % CB.VCOLS) * CB.CELL, -floor(i / CB.VCOLS) * CB.CELL)
+            else
+                t:SetPoint("BOTTOMLEFT", strip, "BOTTOMLEFT", (i % CB.VCOLS) * CB.CELL, floor(i / CB.VCOLS) * CB.CELL)
+            end
+        end
+    end
+    strip:ClearAllPoints()
+    -- 离画面边缘缩进 CB.INSET 个物理像素：有的插件在游戏窗口四周画一圈边框，会压住贴边的色块（NGA 13 楼）。
+    -- 电脑上的程序按同样的缩进读（app.py 的 STRIP_INSET），也兼容旧插件的贴边位置。
+    local dx = corner:find("RIGHT") and -CB.INSET or CB.INSET
+    local dy = corner:find("TOP") and -CB.INSET or CB.INSET
+    strip:SetPoint(corner, WorldFrame, corner, dx, dy)
 end
 
 local function buildCells()
@@ -256,9 +296,22 @@ end
 
 local function paint(syms)
     local total = CB.COLS * CB.ROWS - CB.HEADER
+    local used = total
+    if CB.Vertical() then
+        -- 按消息长短画：只画到装下这条消息的那一行，多出来的格子藏起来，色块跟着变矮
+        local rows = math.ceil((CB.HEADER + #syms) / CB.VCOLS)
+        used = rows * CB.VCOLS - CB.HEADER
+        strip:SetHeight(rows * CB.CELL)
+    end
     for k = 1, total do
-        local s = syms[k] or 0
-        cells[CB.HEADER + k - 1]:SetColorTexture(floor(s / 16) / 3, (floor(s / 4) % 4) / 3, (s % 4) / 3, 1)
+        local t = cells[CB.HEADER + k - 1]
+        if k <= used then
+            local s = syms[k] or 0
+            t:SetColorTexture(floor(s / 16) / 3, (floor(s / 4) % 4) / 3, (s % 4) / 3, 1)
+            t:Show()
+        else
+            t:Hide()
+        end
     end
 end
 
@@ -301,6 +354,44 @@ function CB.Enqueue(payload)
     end
 end
 
+-- 2.21：告诉电脑程序「我现在在哪个队伍里」，语音字幕用它把同一个队伍里几个人听到的同一句话合并成一次识别。
+-- 队伍用队长的「名字-服务器」表示：同一个队伍里所有人看到的队长是同一个。电脑程序只把它的哈希发给服务器。
+-- 借用滚轮消息的格式发（"V\t0\t队长"）：老版本的电脑程序只看格数，0 格等于什么也不做；用新的类型码的话，
+-- 老版本会把它当成一条聊天显示出来。不在队伍里发 "-"。
+local lastGroup
+
+local function groupLeader()
+    if not (IsInGroup and IsInGroup()) then return "-" end
+    local units = {}
+    if IsInRaid and IsInRaid() then
+        for i = 1, 40 do units[#units + 1] = "raid" .. i end
+    else
+        units[1] = "player"
+        for i = 1, 4 do units[#units + 1] = "party" .. i end
+    end
+    for _, unit in ipairs(units) do
+        if UnitIsGroupLeader(unit) then
+            local name, realm = UnitFullName(unit)
+            if issecretvalue and (issecretvalue(name) or issecretvalue(realm)) then return nil end
+            if not name or name == "" then return nil end        -- 队长的信息还没到：下次名单变动时再试
+            if not realm or realm == "" then realm = GetNormalizedRealmName and GetNormalizedRealmName() or "" end
+            return name .. "-" .. (realm or "")
+        end
+    end
+    return nil
+end
+
+-- force：定时上报时用，在队伍里就算没变也再发一次（电脑程序可能刚启动；它超过半分钟没收到就当作不在队伍里）。
+-- 不在队伍里只在「刚离开队伍」时发一次，平时不占色块。
+function CB.SendGroup(force)
+    local ok, leader = pcall(groupLeader)
+    if not ok or not leader then return end
+    if leader == lastGroup and (not force or leader == "-") then return end
+    if leader == "-" and lastGroup == nil then lastGroup = leader return end
+    lastGroup = leader
+    CB.Enqueue("V\t0\t" .. leader)
+end
+
 -- 鼠标滚轮翻看之前的译文：发 "V\t格数\t"；还没发出去的滚动合并成一条
 function CB.EnqueueScroll(delta)
     -- 滚动是控制类，新的一条会插在最后一条控制类后面，所以要合并就看那一条（不再是队尾：队尾可能是聊天）
@@ -323,7 +414,8 @@ driver:SetScript("OnUpdate", function(_, elapsed)
     local payload = table.remove(queue, 1)
     if payload then
         seq = (seq + 1) % 256
-        paint(CB.BuildSymbols(payload, seq))
+        local ok = pcall(function() paint(CB.BuildSymbols(payload, seq)) end)
+        if not ok then CB.errors = CB.errors + 1 end
         strip:Show()
         showing, shownFor = true, 0
     elseif showing then
@@ -337,6 +429,30 @@ end)
 ---------------------------------------------------------------------------
 
 local lastSecretNotice = -100
+
+-- 聊天读不到的时候，游戏正开着哪几种限制。只用来查原因，小程序记进排障记录，不显示。
+-- 返回「限制编号,在不在首领战,副本地图编号」，比如 "015,1,229"。编号是 Enum.AddOnRestrictionType：
+-- 0 战斗 1 首领战 2 大秘境 3 PvP 4 特定地图 5 聊天。查不到的那一项留空，不影响别的。
+local function lockReason()
+    local active, boss, map = "", "", ""
+    local R = C_RestrictedActions
+    if type(R) == "table" and type(R.IsAddOnRestrictionActive) == "function" then
+        for kind = 0, 5 do
+            local ok, on = pcall(R.IsAddOnRestrictionActive, kind)
+            if ok and not isSecret(on) and on == true then active = active .. kind end
+        end
+    end
+    local E = type(C_InstanceEncounter) == "table" and C_InstanceEncounter.IsEncounterInProgress or IsEncounterInProgress
+    if type(E) == "function" then
+        local ok, on = pcall(E)
+        if ok and not isSecret(on) then boss = on and "1" or "0" end
+    end
+    if type(GetInstanceInfo) == "function" then
+        local ok, id = pcall(function() return (select(8, GetInstanceInfo())) end)
+        if ok and not isSecret(id) and type(id) == "number" then map = tostring(id) end
+    end
+    return active .. "," .. boss .. "," .. map
+end
 
 -- 发言人的职业颜色（和官方聊天框一样），拿不到就不带
 local function classHex(guid)
@@ -393,7 +509,7 @@ local function onChat(event, text, sender, guid, bnSenderID)
         local now = GetTime()
         if now - lastSecretNotice > 10 then
             lastSecretNotice = now
-            CB.Enqueue("!\t" .. code .. "\t")
+            CB.Enqueue("!\t" .. code .. "\t" .. lockReason())
         end
         return
     end
@@ -592,8 +708,18 @@ local usageMode = false  -- 翻译页当前显示的是「用量」而不是聊�
 -- 游戏里不放任何付费相关的东西（暴雪插件政策）：充值、兑换只在电脑上的启动器里做
 local usageButtonLabel = nil
 local GRIP = 16      -- 底板最下面留一点高度放左下角的缩放角标（小程序不往这里写字）
--- 翻译页背景的不透明度：右键「翻译」按钮的设置窗口里选（工单 e45f1398、fed244a3）
-CB.BG_LEVELS = { 0.55, 0.80, 1.0 }
+-- 翻译页背景的不透明度：右键「翻译」按钮的菜单里选（工单 e45f1398、fed244a3）。
+-- 2.26 起六档：0（完全透明）、20%、40%、60%、80%、100%（不透明）。默认 60%，和以前的「半透明」（55%）最接近。
+CB.BG_LEVELS = { 0, 0.2, 0.4, 0.6, 0.8, 1.0 }
+CB.BG_DEFAULT = 0.6
+
+-- 档位在菜单和设置窗口里的写法：「0%（完全透明）」「20%」…「100%（不透明）」
+function CB.BgLabel(level)
+    local text = floor(level * 100 + 0.5) .. "%"
+    if level <= 0 then return text .. L("（完全透明）") end
+    if level >= 1 then return text .. L("（不透明）") end
+    return text
+end
 
 -- 游戏自己的窗口（专业、背包、人物、地图、菜单、提示框……）盖到翻译页上时，小程序的译文要先藏起来：
 -- 译文是电脑程序画在游戏上面的一层，不藏就会压在这些窗口上。窗口一关，译文自动回来。
@@ -643,6 +769,13 @@ function CB.PageCovered()
     for _, name in ipairs(COVER_FRAMES) do
         if covers(_G[name], pl, pb, pr, pt) then return true end
     end
+    -- 右键菜单（2.26）：电脑程序画的译文浮在整个游戏上面，会盖住游戏自己的菜单。自己的菜单开着就当翻译页被挡住，
+    -- 程序先把译文藏起来；别的菜单（比如聊天标签页的右键菜单）盖到翻译页上时也一样。
+    if CB.menu and CB.menu.IsShown and CB.menu:IsShown() then return true end
+    if Menu and Menu.GetManager then
+        local ok, open = pcall(function() return Menu.GetManager():GetOpenMenu() end)
+        if ok and open and covers(open, pl, pb, pr, pt) then return true end
+    end
     if GetUIPanel then                       -- 其他插件也会把窗口登记成游戏面板
         for _, where in ipairs({ "left", "center", "right", "doublewide", "fullscreen" }) do
             local ok, f = pcall(GetUIPanel, where)
@@ -691,11 +824,14 @@ function CB.UpdateCard(quiet)
     if not quiet and CB.SendRectNow then CB.SendRectNow() end      -- 登录时后面马上会发，不用这里再发
 end
 
+-- 2.26：第三段带上译文的字号（右键菜单里选的「文字大小」换算成屏幕像素高度）；没选（用程序自己的字号）时留空。
+-- 老版本的电脑程序不看这一段。
 local function sendRect(force)
     local rect = CB.PageRect()
-    if force or rect ~= lastRect then
-        lastRect, lastRectAt = rect, GetTime()
-        CB.Enqueue("W\t" .. rect .. "\t")
+    local font = CB.FontPx and CB.FontPx() or ""
+    if force or rect .. "\t" .. font ~= lastRect then
+        lastRect, lastRectAt = rect .. "\t" .. font, GetTime()
+        CB.Enqueue("W\t" .. rect .. "\t" .. font)
     end
 end
 
@@ -764,13 +900,12 @@ function CB.PrintHelp()
     print(PREFIX .. L("如果装了其他也在屏幕角落显示色块的插件，请在程序的「游戏设置」里把色块换到另一个角，再输入 /reload。"))
 end
 
--- 翻译页背景的不透明度：只认 BG_LEVELS 里的几档，存在 ChatBridgeDB.bgAlpha
+-- 翻译页背景的不透明度：只认 BG_LEVELS 里的几档（每 20% 一档），存在 ChatBridgeDB.bgAlpha
 function CB.BgAlpha()
+    -- 存的数对到最近的一档（以前三档里的 55% 对到 60%、80% 不变）；不是 0 到 1 之间的数就用默认
     local a = ChatBridgeDB and tonumber(ChatBridgeDB.bgAlpha)
-    for _, v in ipairs(CB.BG_LEVELS) do
-        if a and math.abs(a - v) < 0.01 then return v end
-    end
-    return CB.BG_LEVELS[1]
+    if not a or a < 0 or a > 1 then return CB.BG_DEFAULT end
+    return CB.BG_LEVELS[floor(a * 5 + 0.5) + 1]
 end
 
 function CB.ApplyBgAlpha()
@@ -802,6 +937,34 @@ end
 
 function CB.RequestUsage()
     CB.SetUsageMode(not usageMode)
+end
+
+-- 译文的文字大小（2.26）：右键菜单里选，和游戏聊天标签页的「文字大小」一样按 pt 算。没选 = 用电脑程序自己的字号。
+CB.FONT_SIZES = { 10, 12, 14, 16, 18, 20, 22, 24 }
+
+function CB.FontSizes()
+    if type(CHAT_FONT_HEIGHTS) == "table" and #CHAT_FONT_HEIGHTS > 0 then return CHAT_FONT_HEIGHTS end  -- 和游戏自己的选项一致
+    return CB.FONT_SIZES
+end
+
+function CB.FontSize()
+    local size = ChatBridgeDB and tonumber(ChatBridgeDB.fontSize)
+    if size and size >= 6 and size <= 40 then return size end
+    return nil
+end
+
+function CB.SetFontSize(size)
+    ChatBridgeDB.fontSize = size
+    sendRect(true)
+end
+
+-- 选的字号换算成屏幕像素高度（和翻译页位置同一个换算），电脑程序按这个高度画字。没选时返回空字符串。
+function CB.FontPx()
+    local size = CB.FontSize()
+    if not size or not panel then return "" end
+    local _, physicalHeight = GetPhysicalScreenSize()
+    if not physicalHeight then return "" end
+    return tostring(floor(size * panel:GetEffectiveScale() * physicalHeight / 768 + 0.5))
 end
 
 -- 记住一个框体现在的位置（和大小），并改成只用一个锚点固定，之后才能自由拖动和缩放
@@ -913,7 +1076,7 @@ local function buildPage()
     elseif panel.SetMinResize then panel:SetMinResize(180, 90) end
     -- 翻译页自己不能拖：要换位置就拖「翻译」按钮，页面跟着按钮走
 
-    -- 整页一个颜色的黑底，不透明度可以在设置窗口里选（默认和游戏聊天框一样半透明）。
+    -- 整页一个颜色的黑底，不透明度可以在右键菜单里选（默认 60%）。
     -- 2.19 起去掉了底部那条深色带和上面的提示句：状态和排障说明改成打在聊天框里，「用量」挪进右键设置窗口
     local bg = panel:CreateTexture(nil, "BACKGROUND")
     bg:SetAllPoints(panel)
@@ -1029,7 +1192,7 @@ local function buildPage()
     pageButton.label:SetPoint("CENTER", 0, 1)
     pageButton:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     pageButton:SetScript("OnClick", function(_, mouseButton)
-        if mouseButton == "RightButton" then CB.ToggleSettings()
+        if mouseButton == "RightButton" then CB.OpenMenu(pageButton)
         elseif usageMode and panel:IsShown() then CB.SetUsageMode(false)      -- 在看用量时点一下：回到译文
         else CB.TogglePage() end
     end)
@@ -1038,7 +1201,7 @@ local function buildPage()
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:AddLine(L("翻译"))
         GameTooltip:AddLine(L("左键：展开 / 收起译文"), 1, 1, 1)
-        GameTooltip:AddLine(L("右键：设置频道、背景，查看用量"), 1, 1, 1)
+        GameTooltip:AddLine(L("右键：频道、背景、文字大小、查看用量"), 1, 1, 1)
         GameTooltip:AddLine(L("按住拖动：连同翻译页一起换位置"), 1, 1, 1)
         GameTooltip:Show()
     end)
@@ -1081,7 +1244,9 @@ local function pageTick(elapsed)
     if beatTimer >= CB.BEAT_EVERY then
         beatTimer = 0
         pcall(sendRect, true)
-        CB.Enqueue("U\t" .. (usageMode and "1" or "0") .. "\t")
+        CB.SendGroup(true)
+        -- 第三段平时是空的；出过错就带上 "E次数"（老版本的电脑程序不看这一段）
+        CB.Enqueue("U\t" .. (usageMode and "1" or "0") .. "\t" .. (CB.errors > 0 and ("E" .. CB.errors) or ""))
     end
     rectTimer = rectTimer + elapsed
     if rectTimer < 0.3 then return end
@@ -1134,7 +1299,7 @@ end
 
 local function buildSettings()
     local ROW, PAD, WIDTH = 24, 12, 284     -- 284：「翻译页背景」那一列要放下五个字，和右边按钮留出间距
-    local BG_ROW = 34                        -- 频道列表下面「翻译页背景」那一行（含上方间距）
+    local BG_ROW = 64                        -- 频道列表下面「翻译页背景」标题和六个档位按钮（含上方间距）
     settings = CreateFrame("Frame", "ChatBridgeSettings", UIParent)
     settings:SetFrameStrata("DIALOG")
     settings:SetSize(WIDTH, PAD * 2 + 26 + #CB.CHANNELS * ROW + BG_ROW + 34)
@@ -1202,18 +1367,17 @@ local function buildSettings()
     local close = smallButton(settings, L("关闭"), 48, function() settings:Hide() end)
     close:SetPoint("BOTTOMRIGHT", -PAD, y)
 
-    -- 翻译页背景：三档不透明度。调成不透明后，翻译页盖在游戏聊天框上时就看不到下面的字。
-    -- 和下面一排对成网格：标题占「只看队友」那一列，三个按钮分别对齐「全选」「全不选」「关闭」
+    -- 翻译页背景：六档不透明度，一排六个按钮，铺满下面那一排按钮的宽度。调成不透明后，翻译页盖在游戏聊天框上时
+    -- 就看不到下面的字。
     local bgTitle = settings:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    bgTitle:SetPoint("LEFT", team, "LEFT", 0, 22 + 8)
+    bgTitle:SetPoint("BOTTOMLEFT", PAD, y + 22 + 8 + 22 + 8)
     bgTitle:SetText(L("翻译页背景"))
-    local names = { L("半透明"), L("较深"), L("不透明") }
-    local below, widths = { all, none, close }, { 50, 56, 48 }   -- 宽度和下面那三个按钮一样
+    local GAP = 4
+    local width = floor((WIDTH - PAD * 2 - GAP * (#CB.BG_LEVELS - 1)) / #CB.BG_LEVELS)
     for i, level in ipairs(CB.BG_LEVELS) do
-        local col = below[i]
-        local b = smallButton(settings, names[i], widths[i], function() CB.SetBgAlpha(level) end)
+        local b = smallButton(settings, floor(level * 100 + 0.5) .. "%", width, function() CB.SetBgAlpha(level) end)
         b.level = level
-        b:SetPoint("BOTTOMLEFT", col, "TOPLEFT", 0, 8)
+        b:SetPoint("BOTTOMLEFT", PAD + (i - 1) * (width + GAP), y + 22 + 8)
         bgButtons[#bgButtons + 1] = b
     end
 
@@ -1227,6 +1391,67 @@ function CB.ToggleSettings()
         if not ok then print(PREFIX .. L("设置窗口没建成: ") .. tostring(err)); return end
     end
     if settings:IsShown() then settings:Hide() else settings:Show() end
+end
+
+---------------------------------------------------------------------------
+-- 右键菜单（2.26）：和游戏聊天标签页的右键菜单同一套（MenuUtil），带二级菜单：
+-- 频道 ›（勾选要翻译的频道，下面三个快捷选项）、翻译页背景 ›、文字大小 ›、查看用量。
+-- 客户端没有 MenuUtil、或者建菜单出错时，退回上面的设置窗口。
+---------------------------------------------------------------------------
+
+local function refresh()
+    return MenuResponse and MenuResponse.Refresh       -- 点了以后菜单不关，勾选状态当场更新
+end
+
+local function fontLabel(size)
+    local template = (type(FONT_SIZE_TEMPLATE) == "string" and FONT_SIZE_TEMPLATE:find("%%d")) and FONT_SIZE_TEMPLATE or "%d pt"
+    return size and string.format(template, size) or L("默认")
+end
+
+local function buildMenu(_, root)
+    local channels = root:CreateButton(L("频道"))
+    for _, c in ipairs(CB.CHANNELS) do
+        local code = c[1]
+        local name = string.format("|cff%02x%02x%02x%s|r", floor(c[3] * 255 + 0.5), floor(c[4] * 255 + 0.5),
+            floor(c[5] * 255 + 0.5), c[2])
+        channels:CreateCheckbox(name, function() return ChatBridgeDB.subs[code] and true or false end,
+            function() CB.SetSub(code, not ChatBridgeDB.subs[code]) end)
+    end
+    channels:CreateDivider()
+    channels:CreateButton(L("只看队友"), function() CB.ApplyPreset("team"); return refresh() end)
+    channels:CreateButton(L("全选"), function() CB.ApplyPreset("all"); return refresh() end)
+    channels:CreateButton(L("全不选"), function() CB.ApplyPreset("none"); return refresh() end)
+
+    local bg = root:CreateButton(L("翻译页背景"))
+    for _, level in ipairs(CB.BG_LEVELS) do
+        bg:CreateRadio(CB.BgLabel(level), function() return math.abs(CB.BgAlpha() - level) < 0.01 end,
+            function() CB.SetBgAlpha(level) end)
+    end
+
+    local font = root:CreateButton(L("文字大小") .. ": " .. fontLabel(CB.FontSize()))
+    font:CreateRadio(L("默认"), function() return CB.FontSize() == nil end, function() CB.SetFontSize(nil) end)
+    for _, size in ipairs(CB.FontSizes()) do
+        font:CreateRadio(fontLabel(size), function() return CB.FontSize() == size end,
+            function() CB.SetFontSize(size) end)
+    end
+
+    root:CreateButton(usageMode and L("返回译文") or L("查看用量"), function() CB.RequestUsage() end)
+end
+CB.BuildMenu = buildMenu
+
+function CB.OpenMenu(owner)
+    if settings and settings:IsShown() then settings:Hide() end
+    if MenuUtil and MenuUtil.CreateContextMenu then
+        local ok, menu = pcall(MenuUtil.CreateContextMenu, owner or UIParent, buildMenu)
+        if ok then
+            CB.menu = menu
+            CB.SendRectNow()                    -- 马上告诉程序翻译页被挡住了，别等下一轮
+            return
+        end
+        local err = menu
+        if ChatBridgeDB.debug then print(PREFIX .. L("出错: ") .. tostring(err)) end
+    end
+    CB.ToggleSettings()
 end
 
 local pageDriver = CreateFrame("Frame")
@@ -1280,13 +1505,18 @@ events:SetScript("OnEvent", function(_, event, ...)
         end
     elseif event == "LOADING_SCREEN_DISABLED" then
         CB.Announce()
+    elseif event == "GROUP_ROSTER_UPDATE" or event == "PARTY_LEADER_CHANGED" then
+        CB.SendGroup(false)
     elseif event == "DISPLAY_SIZE_CHANGED" or event == "UI_SCALE_CHANGED" then
         layout()
     else
         -- 聊天事件的参数：1 文本、2 发言人、12 发言人 GUID、13 战网好友编号（只有战网密语有）
         local text, sender, _, _, _, _, _, _, _, _, _, guid, bnSenderID = ...
         local ok, err = pcall(onChat, event, text, sender, guid, bnSenderID)
-        if not ok and ChatBridgeDB.debug then print(PREFIX .. L("出错: ") .. tostring(err)) end
+        if not ok then
+            CB.errors = CB.errors + 1
+            if ChatBridgeDB.debug then print(PREFIX .. L("出错: ") .. tostring(err)) end
+        end
     end
 end)
 
@@ -1295,6 +1525,8 @@ events:RegisterEvent("PLAYER_ENTERING_WORLD")
 pcall(events.RegisterEvent, events, "LOADING_SCREEN_DISABLED")
 pcall(events.RegisterEvent, events, "DISPLAY_SIZE_CHANGED")
 pcall(events.RegisterEvent, events, "UI_SCALE_CHANGED")
+pcall(events.RegisterEvent, events, "GROUP_ROSTER_UPDATE")
+pcall(events.RegisterEvent, events, "PARTY_LEADER_CHANGED")
 for event in pairs(CODES) do pcall(events.RegisterEvent, events, event) end
 
 ---------------------------------------------------------------------------

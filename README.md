@@ -4,6 +4,9 @@
 arrive and shown on a page next to the in-game chat box; what you type can be translated into your realm's language with
 `Ctrl+T` before you send it. It understands the abbreviations and slang players actually use (oom, pst, LoS, brez, рл, 힐러).
 
+**Now on Mac.** RuneLingo runs on Windows 10 / 11 and on macOS 14 or later (Apple silicon). Most WoW chat translators that
+translate full sentences need a Windows program. [Mac setup guide](https://runelingo.com/en/wow-chat-translator-mac.html)
+
 Formerly **ChatBridge**. Website and download: <https://runelingo.com/en/> · [Changelog](CHANGELOG.md) ·
 [CurseForge](https://www.curseforge.com/wow/addons/chatbridge-translator) ·
 [Wago](https://addons.wago.io/addons/runelingo) ·
@@ -20,15 +23,16 @@ Guides in other languages: [한국어](https://runelingo.com/ko/guide/) · [Ру
 
 - **All 9 client languages**: Simplified Chinese, Traditional Chinese, English, Korean, German, French, Spanish, Portuguese,
   Italian and Russian. Any language can be translated into any other.
-- **Open source, GPL-3.0**: the in-game addon, the Windows program and the installer scripts are all in this repository.
+- **Open source, GPL-3.0**: the in-game addon, the Windows and macOS programs and the installer scripts are all in this repository.
 - **Bring your own model (BYOK)**: point the program at any OpenAI-compatible API (OpenAI, Gemini, DeepSeek, a local Ollama or
   LM Studio…) and translation goes straight to your model. Nothing is sent to our service and no credit is used.
-- **Windows 10 / 11.** Tested on WoW Forever (Interface 16001); other game versions have not been tested thoroughly.
+- **Windows 10 / 11 and macOS 14 or later (Apple silicon).** Tested on WoW Forever (Interface 16001); other game versions have not been tested thoroughly.
+  The macOS version covers text chat translation; Discord voice subtitles are Windows only for now.
 
 ## How it works
 
 Game addons cannot go online. The addon in `addon/ChatBridge` encodes incoming chat as a small colour strip in the top-left
-corner of the game window. The Windows program in `app/` reads the pixels of that strip from the screen, decodes the chat,
+corner of the game window. The desktop program in `app/` reads the pixels of that strip from the screen, decodes the chat,
 translates it and draws the translation over the addon's page in the game.
 The program **only reads screen pixels**: it does not read game memory or change game files. When it pastes a translation for
 you it simulates one `Ctrl+V`; you press Enter yourself.
@@ -43,7 +47,7 @@ you it simulates one `Ctrl+V`; you press Enter yourself.
 
 ## Run from source / build
 
-Windows and Python 3.12.
+Windows and Python 3.12. The macOS app is built on a Mac with `python mac/build_mac.py`.
 
 ```
 python app/main.py              # launcher
@@ -91,9 +95,9 @@ of Blizzard Entertainment.
 
 - 官网与下载：<https://runelingo.com> · 教程：[安装](https://runelingo.com/guide/install.html) ·
   [免费接 Gemini](https://runelingo.com/guide/free-gemini.html) · [魔兽黑话缩写大全](https://runelingo.com/guide/wow-slang.html)
-- **开源**：游戏插件、Windows 程序、安装脚本都在本仓库，GPL-3.0。服务端代码、提示词和术语库不在本仓库。
+- **开源**：游戏插件、Windows 和 macOS 程序、安装脚本都在本仓库，GPL-3.0。服务端代码、提示词和术语库不在本仓库。
 - **自带模型**：在程序里点「自带模型」，填任何 OpenAI 兼容接口的地址、密钥和模型名，翻译直接发到你自己的模型，不经过线上服务、不消耗额度；
   密钥只保存在你自己电脑的配置文件里。自带模型不包含线上服务的术语库。
 - **线上服务**：新电脑免费翻译 200 条；之后按量付费，US$5 约可翻译 12,500 条消息（按平均句长估算），额度不会过期。
 - **安全**：程序只读取屏幕角落一小条色块的像素，不读取游戏内存，也不修改游戏文件。是否封号最终由暴雪决定，我们无法作出保证。
-- 支持 Windows 10 / 11；魔兽世界「无限」是实测过的版本。
+- 支持 Windows 10 / 11 和 macOS 14 及以上（Apple 芯片）；魔兽世界「无限」是实测过的版本。

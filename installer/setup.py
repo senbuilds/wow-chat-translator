@@ -62,6 +62,9 @@ def pick_language():
     """定下安装界面的语言，返回语言代码（中文返回 zh；简繁另由 i18n 按系统判断，文件名写 hant 就强制繁体）。"""
     global INSTALL_LANG
     named = lang_from_name(sys.executable if getattr(sys, "frozen", False) else sys.argv[0])
+    if "--lang" in sys.argv[1:-1]:               # 启动器首次更新时下载的安装包文件名不带语言，用参数告诉它
+        given = sys.argv[sys.argv.index("--lang") + 1].lower()
+        named = given if given in ("zh", "hant", "en", "ko", "de", "fr", "es", "pt", "it", "ru") else named
     try:
         system = WINDOWS_LANG.get(ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF)
     except Exception:
@@ -220,7 +223,13 @@ def register(target_dir, uninstaller):
 
 def launcher_settings_path():
     """和启动器用同一个文件：%APPDATA%\\WoWChatTranslator\\launcher.json。"""
-    return os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "WoWChatTranslator", "launcher.json")
+    # 测试版（build.py --test）的配置在另一个目录：和启动器一样从 buildcfg 读，别把标记写进正式版的设置里
+    try:
+        import buildcfg
+        folder = getattr(buildcfg, "CONFIG_DIR", "") or "WoWChatTranslator"
+    except ImportError:
+        folder = "WoWChatTranslator"
+    return os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), folder, "launcher.json")
 
 
 def load_launcher_settings():
@@ -449,10 +458,6 @@ class Wizard:
         self.shortcut = tk.BooleanVar(value=True)
         tk.Checkbutton(p, text="在桌面创建快捷方式", variable=self.shortcut, bg=PANEL, fg=TEXT, selectcolor="#120b07",
                        activebackground=PANEL, activeforeground=TEXT, font=(FONT, 10), anchor="w").pack(fill="x", pady=(10, 0))
-        self.auto_update = tk.BooleanVar(value=load_launcher_settings().get("auto_check_update", True))
-        tk.Checkbutton(p, text="启动时自动检查更新（会访问 runelingo.com）", variable=self.auto_update, bg=PANEL, fg=TEXT,
-                       selectcolor="#120b07", activebackground=PANEL, activeforeground=TEXT, font=(FONT, 10),
-                       anchor="w").pack(fill="x")
         tk.Label(p, text="不需要管理员权限。升级时再装一次就行，余额和设置都会保留。", bg=PANEL, fg=DIM, font=(FONT, 9),
                  anchor="w", justify="left", wraplength=wrap).pack(fill="x", pady=(8, 0))
 
@@ -518,15 +523,19 @@ class Wizard:
             self.enable(b, False)
         self.status.configure(text="开始安装…", fg=DIM)
         # Tk 的变量和控件只能在主线程碰：这里先把值取好，再交给工作线程
-        options = (self.dir.get(), bool(self.shortcut.get()), bool(self.auto_update.get()))
-        threading.Thread(target=self.work, args=options, daemon=True).start()
+        options = (self.dir.get(), bool(self.shortcut.get()))
+        # 正在换文件时关窗口会把程序目录弄成一半旧一半新：安装期间不让关，线程也不设 daemon，
+        # 就算窗口没了也要把这一步做完（或者完整退回去）
+        self.root.protocol("WM_DELETE_WINDOW", lambda: None)
+        threading.Thread(target=self.work, args=options).start()
         self.root.after(100, self.poll)
 
-    def work(self, target_dir, shortcut, auto_update):
+    def work(self, target_dir, shortcut):
         """在后台线程里跑。不碰任何 Tk 的东西，进度和结果都放进 self.events，由主线程的 poll 取出来显示。"""
         try:
             exe = install(target_dir, shortcut=shortcut, progress=lambda text: self.events.put(("progress", text)))
-            save_launcher_setting("auto_check_update", auto_update)
+            # 官网放的是长期不换的稳定版：告诉启动器这是刚装好的，第一次打开时先自动更新到最新版（launcher.first_update）
+            save_launcher_setting("fresh_install", True)
             self.events.put(("done", exe, None))
         except Exception as e:
             self.events.put(("done", None, str(e)))
@@ -549,6 +558,7 @@ class Wizard:
                 self.root.after(100, self.poll)
 
     def done(self, exe, err):
+        self.root.protocol("WM_DELETE_WINDOW", self.root.destroy)
         self.enable(self.close_button, True, "关闭")
         if err:
             self.status.configure(text=err, fg=BAD)
@@ -561,20 +571,22 @@ class Wizard:
         self.enable(self.main_button, True, "立即打开")
 
 
-def message_box(text):
-    """弹一个系统消息框。安装包是不带控制台的程序，静默模式下出了事只有这一个办法告诉用户。"""
+def message_box(text, info=False, translated=False):
+    """弹一个系统消息框。安装包是不带控制台的程序，静默模式下出了事只有这一个办法告诉用户。
+    translated=True：text 已经是安装界面的语言，不再翻译。"""
     title = APP_NAME
     try:                                          # 和安装界面同一种语言
         import i18n
         if INSTALL_LANG is None:
             pick_language()
-        title = APP_NAME
-        text, title = i18n.t(text), i18n.t(title)
+        title = i18n.t(APP_NAME)
+        if not translated or INSTALL_LANG in ("zh", "hant"):     # 中文界面：tr 原样返回，这里统一转繁体
+            text = i18n.t(text)
     except Exception:
         pass
     try:
         # 0x30 警告图标；0x10000 | 0x40000 提到最前面并置顶：这时候没有别的窗口，别让它躲在游戏后面
-        ctypes.windll.user32.MessageBoxW(None, text, title, 0x30 | 0x10000 | 0x40000)
+        ctypes.windll.user32.MessageBoxW(None, text, title, (0x40 if info else 0x30) | 0x10000 | 0x40000)
     except Exception:
         pass
 
@@ -590,6 +602,10 @@ def silent_install(args):
     except Exception as e:
         silent_failed(target, args, e)
         sys.exit(1)
+    if "--notify" in args:                       # 稳定版第一次打开时的自动更新：装好先告诉用户，点确定再打开
+        if INSTALL_LANG is None:
+            pick_language()
+        message_box(tr("已安装最新版 %s。点「确定」重新打开 RuneLingo。") % APP_VERSION, info=True, translated=True)
     if "--launch" in args:
         try:
             subprocess.Popen([exe] + (["--autostart"] if "--autostart" in args else []), cwd=os.path.dirname(exe),
@@ -609,12 +625,15 @@ def silent_failed(target, args, error):
                              cwd=os.path.dirname(old_exe), close_fds=True)
         except OSError:
             pass
+    if INSTALL_LANG is None:
+        pick_language()
+    # 每一段先各自翻译再拼起来：拼好再翻译的话，原因那段对不上译文，非中文用户会看到半句中文
     if isinstance(error, RuntimeError):          # install() 自己抛的：本来就是写给用户看的话
-        reason = str(error).strip().rstrip("。.")
+        reason = tr(str(error).strip())
     else:                                        # 没料到的错误：原样带上，用户截图反馈时我们看得懂
-        reason = "安装程序出了点问题（%s: %s）" % (error.__class__.__name__, error)
-    message_box("更新没装上：%s。%s" % (reason, "旧版本还在，可以继续用。" if old_ok
-                                  else "请到 runelingo.com 重新下载安装包再装一次。"))
+        reason = tr("安装程序出了点问题（%s: %s）") % (error.__class__.__name__, error)
+    tail = tr("旧版本还在，可以继续用。" if old_ok else "请到 runelingo.com 重新下载安装包再装一次。")
+    message_box(tr("更新没装上：%s。%s") % (reason.strip().rstrip("。."), tail), translated=True)
 
 
 def main():

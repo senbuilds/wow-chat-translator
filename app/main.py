@@ -6,6 +6,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 
 def run():
+    if sys.platform == "darwin" and os.environ.get("RUNELINGO_DRAWCHECK") and "--overlay" not in sys.argv:      # 排查窗口画不出来用，见 plat/mac.py
+        import plat.mac
+        plat.mac.drawcheck(os.environ["RUNELINGO_DRAWCHECK"])
     if "--overlay" in sys.argv:
         import app
         app.main()

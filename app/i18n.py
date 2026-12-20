@@ -17,6 +17,7 @@ import re
 import sys
 
 _mode = "hans"
+_MAC = sys.platform == "darwin"
 # 翻译页（tk.Text）里带这个标签的片段是聊天内容，Text.insert 的钩子不转换它。只是个记号，不用配样式。
 RAW_TAG = "raw"
 _s2t = _t2s = None
@@ -29,20 +30,12 @@ ZH_PRIMARY = 0x04
 
 
 def system_variant():
-    """Windows 显示语言是繁体中文 → hant；是简体中文 → hans；不是中文就看区域设置（香港、台湾、澳门 → hant）。"""
+    """系统显示语言是繁体中文 → hant；是简体中文 → hans；不是中文就看区域设置（香港、台湾、澳门 → hant）。"""
     try:
-        k = ctypes.windll.kernel32
-        ui = k.GetUserDefaultUILanguage()
-        if ui & 0x3FF == ZH_PRIMARY:
-            return "hant" if ui in HANT_LANGIDS else "hans"
-        buf = ctypes.create_unicode_buffer(85)
-        if k.GetUserDefaultLocaleName(buf, 85):
-            name = buf.value.lower()
-            if name.startswith(("zh-tw", "zh-hk", "zh-mo")) or "hant" in name:
-                return "hant"
+        import plat
+        return plat.system_variant()
     except Exception:
-        pass
-    return "hans"
+        return "hans"
 
 
 def resolve(setting):
@@ -202,7 +195,15 @@ def _lookup(text):
 
 
 def t(text):
-    """界面文字：中文界面下繁体模式转繁体；其他界面语言查对照表（查不到的原样，并记下来方便补）。"""
+    """界面文字：中文界面下繁体模式转繁体；其他界面语言查对照表（查不到的原样，并记下来方便补）。
+    macOS 上粘贴键是 Command+V：代码和对照表里一律写 Ctrl+V，在这里最后换一次。"""
+    out = _t(text)
+    if _MAC and isinstance(out, str) and "Ctrl+V" in out:
+        out = out.replace("Ctrl+V", "Command+V")
+    return out
+
+
+def _t(text):
     if not isinstance(text, str) or not text:
         return text
     if _ui != "zh":
@@ -236,7 +237,7 @@ def tr(text):
 
 
 def _active():
-    return _mode == "hant" or _ui != "zh"
+    return _mode == "hant" or _ui != "zh" or _MAC
 
 
 def glyph(text):

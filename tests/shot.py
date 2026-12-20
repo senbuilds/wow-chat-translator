@@ -6,7 +6,8 @@ import sys
 import zlib
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app"))
-ctypes.windll.shcore.SetProcessDpiAwareness(2)
+if sys.platform == "win32":
+    ctypes.windll.shcore.SetProcessDpiAwareness(2)
 import app  # noqa: E402
 
 x, y, w, h = map(int, sys.argv[1:5])

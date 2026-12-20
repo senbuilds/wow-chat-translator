@@ -28,7 +28,8 @@ MESSAGES = [
 
 
 def main():
-    ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    if sys.platform == "win32":
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
     x, y = int(sys.argv[1]), int(sys.argv[2])
     keep = "keep" in sys.argv        # keep：不发最后那条「收起」，方便截图
     args = [v for v in sys.argv if v != "keep"]

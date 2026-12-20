@@ -174,7 +174,7 @@ o._dispatch(b"P\tBob\tok go")
 o._dispatch(b"W\t1,10,20,300,200\t")
 o._dispatch(b"~\t3\t1")
 o._dispatch(b"broken frame")
-check([o.ui.get_nowait() for _ in range(2)] == [("dock", "1,10,20,300,200"), ("lost", 3, True)] and o.ui.empty(),
+check([o.ui.get_nowait() for _ in range(2)] == [("dock", "1,10,20,300,200", ""), ("lost", 3, True)] and o.ui.empty(),
       "分发线程不等翻译：翻译页位置、漏读记号马上交给界面")
 check(o.chat_waiting == 2 and o.chats.qsize() == 3, "收到的聊天都进翻译队列（不翻的也进，保持顺序）；插件播报不进")
 threading.Thread(target=o._chat_loop, daemon=True).start()

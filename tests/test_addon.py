@@ -266,7 +266,23 @@ def main():
     fire(b"CHAT_MSG_INSTANCE_CHAT", b"SECRETTEXT", b"Someone")
     fire(b"CHAT_MSG_INSTANCE_CHAT", b"SECRETTEXT", b"Someone")
     pump(0.6)
-    assert len(seen) == before + 1 and seen[-1][1] == b"!\tI\t", seen[before:]
+    assert len(seen) == before + 1 and seen[-1][1].startswith(b"!\tI\t"), seen[before:]
+    # 2.25：一起带上当时开着哪几种限制、在不在首领战、地图编号；查询接口报错、返回秘密值时那一项留空，通知照发
+    for setup, expect in (
+            (b"""C_RestrictedActions = { IsAddOnRestrictionActive = function(k) return k == 0 or k == 5 end }
+                 IsEncounterInProgress = function() return false end
+                 GetInstanceInfo = function() return "x", "party", 1, "", 5, 0, false, 229 end""", b"05,0,229"),
+            (b"""C_RestrictedActions = { IsAddOnRestrictionActive = function(k) if k == 0 then error("x") end return k == 1 end }
+                 IsEncounterInProgress = function() return true end
+                 secrets[229] = true""", b"1,1,"),
+            (b"""C_RestrictedActions = nil; IsEncounterInProgress = nil; GetInstanceInfo = nil; secrets[229] = nil""", b",,")):
+        lua.execute(setup)
+        pump(11)
+        before = len(seen)
+        fire(b"CHAT_MSG_INSTANCE_CHAT", b"SECRETTEXT", b"Someone")
+        pump(0.6)
+        got = [p for _, p in seen[before:] if p.startswith(b"!")]
+        assert got == [b"!\tI\t" + expect], (got, expect)
 
     # 连发 5 条，全部按顺序收到，序号连续
     before = len(seen)
@@ -274,9 +290,10 @@ def main():
         fire(b"CHAT_MSG_GUILD", ("burst %d" % i).encode(), b"Gm")
     pump(2.0)
     got = [p.decode() for _, p in seen[before:]]
+    got = [m for m in got if not m.startswith("W\t")]      # 定时报的翻译页位置不算
     assert got == ["G\tGm\tburst %d" % i for i in range(5)], got
     seqs = [s for s, _ in seen[before:]]
-    assert seqs == list(range(seqs[0], seqs[0] + 5)), seqs
+    assert seqs == list(range(seqs[0], seqs[0] + len(seqs))), seqs
 
     # 队列发完后色块要收起来
     pump(0.6)
@@ -408,8 +425,8 @@ def main():
 
     # 版本号：插件和 toc 一致
     with open(os.path.join(ROOT, "addon", "ChatBridge", "ChatBridge.toc"), encoding="utf-8") as f:
-        assert "## Version: 2.20\n" in f.read()
-    assert lua.eval("ChatBridge.VERSION") == b"2.20"
+        assert "## Version: 2.26\n" in f.read()
+    assert lua.eval("ChatBridge.VERSION") == b"2.26"
     # /rl 是很多玩家和插件给 /reload 用的简写：不能占（2.17 占过，工单 51020b1e）
     cmds = [lua.eval("SLASH_CHATBRIDGE%d" % i) for i in range(1, 6)]
     assert b"/rl" not in cmds and b"/cb" in cmds and b"/runelingo" in cmds, cmds
@@ -559,7 +576,7 @@ def main():
     before = len(seen)
     bn(b"SECRETTEXT", 21)
     pump(0.6)
-    assert out(before) == ["!\tB\t"], out(before)
+    assert [m[:4] for m in out(before)] == ["!\tB\t"], out(before)
 
     # 6) 自己说的话：有 GUID 就比 GUID——跨服同名的别人照翻，自己的话不翻；没 GUID 才比名字
     lua.execute(b'function UnitGUID(unit) if unit == "player" then return "Player-1-ME" end end')
@@ -649,7 +666,7 @@ def main():
     lua.eval("ChatBridge.Announce")()
     before = len(seen)
     pump(5.0)
-    assert out(before) == ["@\t2.20\tSenhu"] * 2, out(before)      # 位置发不了，「我在线」照发
+    assert out(before) == ["@\t2.26\tSenhu"] * 2, out(before)      # 位置发不了，「我在线」照发
     lua.execute(b"ChatBridge.PageRect = realPageRect; "
                 b"for _, f in ipairs(frames) do if f.name == 'ChatBridgePanel' then f.l = 210 end end")
     pump(1.0)
@@ -689,6 +706,62 @@ def main():
     rounds = beat.count(b"U\t0\t")           # 计时器之前就在走，45 秒里是 2 或 3 轮
     assert rounds in (2, 3) and sum(p.startswith(b"W\t1,") for p in beat) == rounds and len(beat) == 2 * rounds, beat
     lua.execute(b"ChatBridge.BEAT_EVERY = 1e9")
+    # 2.21 队伍标识（语音字幕合并识别用）：借滚轮消息的格式发 "V\t0\t队长名-服务器"
+    lua.execute(b"""
+        grouped, raid, leaderUnit, names = false, false, "party2", {}
+        function IsInGroup() return grouped end
+        function IsInRaid() return raid end
+        function UnitIsGroupLeader(u) return u == leaderUnit end
+        function UnitFullName(u) local n = names[u]; if n then return n[1], n[2] end end
+        function GetNormalizedRealmName() return "MyRealm" end
+        names.party2 = { "Bob", "" }; names.player = { "Senhu", nil }; names.raid7 = { "Amy", "OtherRealm" }
+    """)
+    before = len(seen)
+    fire(b"GROUP_ROSTER_UPDATE")
+    pump(0.5)
+    assert out(before) == [], out(before)                  # 一直没进过队伍：不发，不占色块
+    lua.execute(b"grouped = true")
+    fire(b"GROUP_ROSTER_UPDATE")
+    fire(b"GROUP_ROSTER_UPDATE")
+    pump(0.5)
+    assert out(before) == ["V\t0\tBob-MyRealm"], out(before)       # 进队：发一次；同服的队长补上自己的服务器名
+    lua.execute(b'leaderUnit = "player"')
+    fire(b"PARTY_LEADER_CHANGED")
+    pump(0.5)
+    assert out(before)[-1] == "V\t0\tSenhu-MyRealm", out(before)    # 换队长：马上更新
+    lua.execute(b'raid = true; leaderUnit = "raid7"')
+    fire(b"GROUP_ROSTER_UPDATE")
+    pump(0.5)
+    assert out(before)[-1] == "V\t0\tAmy-OtherRealm", out(before)   # 团队里跨服的队长：用他自己的服务器名
+    lua.execute(b'leaderUnit = "raid9"')
+    count = len(out(before))
+    fire(b"GROUP_ROSTER_UPDATE")
+    pump(0.5)
+    assert len(out(before)) == count                       # 队长的信息还没到：不发，等下一次
+    lua.execute(b'leaderUnit = "raid7"; secrets["Amy"] = true')
+    fire(b"GROUP_ROSTER_UPDATE")
+    pump(0.5)
+    assert len(out(before)) == count                       # 名字是读不了的秘密数值：不发、不报错
+    lua.execute(b'secrets["Amy"] = nil; ChatBridge.BEAT_EVERY = 20')
+    before = len(seen)
+    pump(45.0)
+    assert out(before).count("V\t0\tAmy-OtherRealm") in (2, 3), out(before)   # 在队伍里：跟着心跳重发（电脑程序可能刚启动）
+    lua.execute(b"grouped = false")
+    fire(b"GROUP_ROSTER_UPDATE")
+    before = len(seen)
+    pump(45.0)
+    assert out(before).count("V\t0\t-") == 1 and not any(p.startswith("V\t0\tA") for p in out(before)), out(before)   # 离队：只说一次
+    lua.execute(b"ChatBridge.BEAT_EVERY = 1e9")
+    # 滚轮和队伍消息挨着时不能被合并成一条
+    lua.execute(b"grouped = true")
+    before = len(seen)
+    fire(b"GROUP_ROSTER_UPDATE")
+    lua.execute(b"ChatBridge.EnqueueScroll(2); ChatBridge.EnqueueScroll(1)")
+    pump(1.0)
+    assert out(before) == ["V\t0\tAmy-OtherRealm", "V\t3\t"], out(before)
+    lua.execute(b"grouped = false")
+    fire(b"GROUP_ROSTER_UPDATE")
+    pump(0.5)
     # 自己先说话：等待卡也收起来（电脑程序会把这句显示在翻译页里，卡不能盖在上面）
     # 2.20：半小时内聊过也照样显示等待卡（只看这次登录后收没收到过聊天）
     lua.execute(b"ChatBridge.sawChat = false; ChatBridgeDB.lastChatAt = 1e12; ChatBridge.UpdateCard()")
@@ -786,12 +859,14 @@ def main():
 
 
 
-def load_with(corner):
-    """新开一个 Lua 环境，按启动器写的 ChatBridgeCorner 加载插件并进入世界。"""
+def load_with(corner, layout=None):
+    """新开一个 Lua 环境，按启动器写的 ChatBridgeCorner / ChatBridgeLayout 加载插件并进入世界。"""
     lua = lua51.LuaRuntime(unpack_returned_tuples=True, encoding=None)
     lua.execute(STUBS.encode())
     if corner is not None:
         lua.execute(("ChatBridgeCorner = %s" % corner).encode())
+    if layout is not None:
+        lua.execute(("ChatBridgeLayout = %s" % layout).encode())
     with open(os.path.join(ROOT, "addon", "ChatBridge", "ChatBridge.lua"), "rb") as f:
         lua.execute(f.read())
     lua.eval("fire")(b"ADDON_LOADED", b"ChatBridge")
@@ -812,13 +887,14 @@ def test_corner_bg_help():
     layers = [t.layer for t in panel.textures.values()]
     assert b"BORDER" not in layers, "底部那条深色带去掉了"
     bg = [t for t in panel.textures.values() if t.layer == b"BACKGROUND"][0]
-    assert abs(bg.alpha - 0.55) < 1e-9, "默认半透明，和以前一样"
+    assert abs(bg.alpha - 0.6) < 1e-9, "默认 60%（以前的「半透明」是 55%）"
     lua.eval("ChatBridge.SetBgAlpha")(1.0)
     assert bg.alpha == 1.0 and lua.eval("ChatBridgeDB.bgAlpha") == 1.0, "选不透明：立刻生效并记住"
-    lua.execute(b"ChatBridgeDB.bgAlpha = 0.3")
-    assert lua.eval("ChatBridge.BgAlpha()") == 0.55, "存了不认识的数：回到默认"
-    lua.execute(b"ChatBridgeDB.bgAlpha = 0.8")
-    assert lua.eval("ChatBridge.BgAlpha()") == 0.8
+    for saved, want in ((1.7, 0.6), ("x", 0.6), (-0.1, 0.6), (0.55, 0.6), (0.8, 0.8), (0.3, 0.4), (0, 0), (1.0, 1.0)):
+        lua.execute(("ChatBridgeDB.bgAlpha = %s" % (repr(saved) if isinstance(saved, str) else saved)).encode())
+        assert lua.eval("ChatBridge.BgAlpha()") == want, (saved, lua.eval("ChatBridge.BgAlpha()"))
+    assert [bytes(lua.eval("ChatBridge.BgLabel")(v)).decode() for v in (0, 0.2, 0.6, 1.0)] == \
+        ["0%（完全透明）", "20%", "60%", "100%（不透明）"]
     lua.eval("ChatBridge.ToggleSettings")()
     printed = lambda: [bytes(p) for p in lua.eval("printed").values()]
     assert not any("没建成".encode() in p for p in printed()), "设置窗口（多了背景和用量）建成了"
@@ -843,6 +919,161 @@ def test_corner_bg_help():
     print("corner / background / help tests passed")
 
 
+MENU_STUB = r"""
+MenuResponse = { Refresh = 2 }
+local function desc(text, kind, isSelected, onClick)
+    local d = { text = text, kind = kind, isSelected = isSelected, onClick = onClick, items = {} }
+    local function add(t, k, sel, cb) local c = desc(t, k, sel, cb); d.items[#d.items + 1] = c; return c end
+    d.CreateButton = function(self, t, cb) return add(t, "button", nil, cb) end
+    d.CreateCheckbox = function(self, t, sel, cb) return add(t, "check", sel, cb) end
+    d.CreateRadio = function(self, t, sel, cb) return add(t, "radio", sel, cb) end
+    d.CreateDivider = function(self) return add("-", "divider") end
+    return d
+end
+MenuUtil = { CreateContextMenu = function(owner, gen) menuRoot = desc("root", "root"); gen(owner, menuRoot) end }
+function menuItem(path)
+    local d = menuRoot
+    for _, i in ipairs(path) do d = d.items[i] end
+    return d
+end
+"""
+
+
+def test_menu():
+    """2.26：右键「翻译」打开游戏原生的二级菜单（频道 / 翻译页背景 / 文字大小 / 查看用量），
+    选的文字大小换算成屏幕像素高度，跟在位置消息的第三段发给电脑程序。"""
+    locale.setlocale(locale.LC_CTYPE, "C")
+    lua = load_with('"BOTTOMLEFT"')
+    lua.execute(MENU_STUB.encode())
+    lua.execute(b"sent = {}; local orig = ChatBridge.Enqueue; ChatBridge.Enqueue = function(p) sent[#sent + 1] = p; orig(p) end")
+    lua.eval("ChatBridge.OpenMenu")(None)
+    top = lua.eval("menuRoot.items")
+    labels = [bytes(top[i].text) for i in range(1, len(top) + 1)]
+    assert labels == ["频道".encode(), "翻译页背景".encode(), "文字大小: 默认".encode(), "查看用量".encode()], \
+        [l.decode() for l in labels]
+    # 频道：每个频道一个勾选项（带颜色），分隔线，三个快捷选项
+    ch = lua.eval("menuRoot.items[1].items")
+    kinds = [bytes(ch[i].kind) for i in range(1, len(ch) + 1)]
+    n = len(lua.eval("ChatBridge.CHANNELS"))
+    assert kinds == [b"check"] * n + [b"divider", b"button", b"button", b"button"], kinds
+    assert bytes(ch[1].text).startswith(b"|cff"), ch[1].text
+    on = lambda i: bool(lua.eval("menuItem({1, %d}).isSelected()" % i))
+    code = bytes(lua.eval("ChatBridge.CHANNELS[1][1]"))
+    before = on(1)
+    lua.execute(b"menuItem({1, 1}).onClick()")
+    assert on(1) is (not before) and bool(lua.eval("ChatBridgeDB.subs['%s']" % code.decode())) is (not before)
+    assert lua.eval("menuItem({1, %d}).onClick()" % (n + 3)) == 2, "全选：菜单不关，勾选当场刷新"
+    assert all(on(i) for i in range(1, n + 1))
+    # 翻译页背景：六档单选，0% 到 100%，每 20% 一档
+    bg = lua.eval("menuRoot.items[2].items")
+    assert [bytes(bg[i].kind) for i in range(1, len(bg) + 1)] == [b"radio"] * 6
+    assert [bytes(bg[i].text).decode() for i in (1, 2, 6)] == ["0%（完全透明）", "20%", "100%（不透明）"]
+    lua.execute(b"menuItem({2, 1}).onClick()")
+    assert lua.eval("ChatBridge.BgAlpha()") == 0 and bool(lua.eval("menuItem({2, 1}).isSelected()"))
+    lua.execute(b"menuItem({2, 6}).onClick()")
+    assert lua.eval("ChatBridge.BgAlpha()") == 1.0 and bool(lua.eval("menuItem({2, 6}).isSelected()"))
+    assert not bool(lua.eval("menuItem({2, 1}).isSelected()"))
+    # 文字大小：「默认」+ 各档字号；没有游戏自己的列表时用插件的
+    fs = lua.eval("menuRoot.items[3].items")
+    texts = [bytes(fs[i].text).decode() for i in range(1, len(fs) + 1)]
+    assert texts[0] == "默认" and texts[1:] == ["%d pt" % v for v in (10, 12, 14, 16, 18, 20, 22, 24)], texts
+    assert bool(lua.eval("menuItem({3, 1}).isSelected()")), "默认选中「默认」"
+    lua.eval("ChatBridge.TogglePage")(True)
+    lua.execute(b"sent = {}")
+    lua.execute(b"menuItem({3, 5}).onClick()")                      # 16 pt
+    assert lua.eval("ChatBridgeDB.fontSize") == 16 and bool(lua.eval("menuItem({3, 5}).isSelected()"))
+    w = [bytes(v) for v in lua.eval("sent").values() if bytes(v).startswith(b"W\t")]
+    assert w and w[-1].endswith(b"\t23"), w                       # 16 × 1080 / 768 = 22.5 → 23 像素
+    lua.eval("ChatBridge.OpenMenu")(None)
+    assert bytes(lua.eval("menuRoot.items[3].text")) == "文字大小: 16 pt".encode()
+    lua.execute(b"sent = {}; menuItem({3, 1}).onClick()")          # 回到默认：第三段空
+    w = [bytes(v) for v in lua.eval("sent").values() if bytes(v).startswith(b"W\t")]
+    assert w and w[-1].endswith(b"\t") and lua.eval("ChatBridgeDB.fontSize") is None, w
+    lua.execute(b"CHAT_FONT_HEIGHTS = { 12, 14, 16 }; ChatBridgeDB.fontSize = 99")
+    assert lua.eval("ChatBridge.FontSize()") is None, "存了不认识的数：当没选"
+    lua.eval("ChatBridge.OpenMenu")(None)
+    assert len(lua.eval("menuRoot.items[3].items")) == 4, "有游戏自己的字号列表时跟游戏一样"
+    # 查看用量：切换，菜单上的字跟着变
+    lua.execute(b"menuItem({4}).onClick()")
+    lua.eval("ChatBridge.OpenMenu")(None)
+    assert bytes(lua.eval("menuRoot.items[4].text")) == "返回译文".encode()
+    # 菜单开着：当翻译页被挡住（报 0），程序先藏起译文，不会盖住菜单；菜单关了恢复
+    lua.execute(b"""
+        menuFrame = { shown = true }
+        menuFrame.IsShown = function(self) return self.shown end
+        local create = MenuUtil.CreateContextMenu
+        MenuUtil.CreateContextMenu = function(owner, gen) create(owner, gen); return menuFrame end
+        local p = nil
+        for _, f in ipairs(frames) do if f.name == "ChatBridgePanel" then p = f end end
+        p.l, p.t, p.w, p.h = 100, 500, 300, 200; ChatBridge.SendRectNow()
+        sent = {}
+    """)
+    lua.eval("ChatBridge.OpenMenu")(None)
+    w = [bytes(v) for v in lua.eval("sent").values() if bytes(v).startswith(b"W\t")]
+    assert w and w[-1].startswith(b"W\t0\t"), w
+    lua.execute(b"menuFrame.shown = false; sent = {}; ChatBridge.SendRectNow()")
+    w = [bytes(v) for v in lua.eval("sent").values() if bytes(v).startswith(b"W\t")]
+    assert w and w[-1].startswith(b"W\t1,"), w
+    # 没有 MenuUtil（或建菜单出错）：退回设置窗口
+    lua.execute(b"MenuUtil = { CreateContextMenu = function() error('boom') end }")
+    lua.eval("ChatBridge.OpenMenu")(None)
+    shown = lua.eval('(function() for _, f in ipairs(frames) do if f.name == "ChatBridgeSettings" then return f.shown end end end)()')
+    assert shown is True, "菜单出错时打开设置窗口"
+    print("menu tests passed")
+
+
+def read_strip_vertical(lua):
+    """竖着、按长短画的色块（2.24）：只看露出来的格子。核对每一格的位置：每行 8 格，第 0 行贴着角落那条边
+    （靠上的角挂在色块上边往下排，靠下的角挂在下边往上排）。按格子编号交给同一个解码器。返回 (帧, 露出几行)。"""
+    if not lua.eval("strip_shown()"):
+        return None, 0
+    grid, rows = {}, 0
+    for i, t in enumerate(t for t in lua.eval("frames[1].textures").values() if t.layer == b"ARTWORK"):
+        if not t.shown:
+            continue
+        col = int(t.x) // codec.CELL
+        row = (int(-t.y) if t.point == b"TOPLEFT" else int(t.y)) // codec.CELL
+        assert row * 8 + col == i, ("第 %d 格摆错了位置" % i, t.point, t.x, t.y)
+        rows = max(rows, row + 1)
+        grid[i] = tuple(int(round(c * 255)) for c in (t.color[1], t.color[2], t.color[3]))
+    frame = codec.decode(lambda x, y: grid.get((y // codec.CELL) * codec.COLS + x // codec.CELL, (0, 0, 0)))
+    return frame, rows
+
+
+def test_vertical_layout():
+    """2.24：启动器（2.2.8 起）写 ChatBridgeLayout = "V" 时色块竖着放、默认右下角，选别的角也竖着；按消息长短画，
+    每行 8 格从角落那条边往外排。没写（CurseForge 单独更新、旧版程序装的）照旧横着、默认左上角，旧版程序还读得到。"""
+    locale.setlocale(locale.LC_CTYPE, "C")
+    for corner, layout, want, vertical in ((None, '"V"', b"BOTTOMRIGHT", True), ('"TOPLEFT"', '"V"', b"TOPLEFT", True),
+                                           ('"BOTTOMLEFT"', '"V"', b"BOTTOMLEFT", True), ('"TOPRIGHT"', '"V"', b"TOPRIGHT", True),
+                                           (None, None, b"TOPLEFT", False), ('"TOPRIGHT"', None, b"TOPRIGHT", False)):
+        lua = load_with(corner, layout)
+        strip = lua.eval("frames[1]")
+        assert strip.point == want and lua.eval("ChatBridge.Vertical()") == vertical, (corner, layout, strip.point)
+        ins = lua.eval("ChatBridge.INSET")
+        assert (strip.x, strip.y) == ((-ins if b"RIGHT" in want else ins), (-ins if b"TOP" in want else ins)), "缩进的方向朝画面里面"
+        sizes = []
+        for text in (b"P\tMate\thello there", b"P\tMate\t" + b"x" * 300, b"P\tMate\tok"):
+            lua.eval("ChatBridge.Enqueue")(text)
+            got = None
+            for _ in range(80):
+                lua.eval("tick")(0.02)
+                if vertical:
+                    frame, rows = read_strip_vertical(lua)
+                else:
+                    frame, rows = read_strip(lua), 8
+                if frame and frame[1] == text:
+                    got = frame
+                    sizes.append(rows)
+                    break
+            assert got, (corner, layout, text[:20], "插件画出来的色块按对应的摆法读得出")
+        if vertical:
+            assert sizes[0] <= 6 and sizes[1] > 40 and sizes[2] <= sizes[0], ("短消息只有几行，长消息变长，再短又缩回去", sizes)
+    print("vertical layout ok")
+
+
 if __name__ == "__main__":
     main()
     test_corner_bg_help()
+    test_menu()
+    test_vertical_layout()

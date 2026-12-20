@@ -8,7 +8,8 @@ from PIL import Image, ImageDraw
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "assets", "ui")
 SCALES = (100, 125, 150, 175, 200, 225, 250, 300)
-W, H = 480, 190          # 横幅的逻辑尺寸（100% 缩放时的像素）
+W, H = 480, 150          # 横幅的逻辑尺寸（100% 缩放时的像素）。2.2.1 起矮一些：官网地址挪到了标题右边
+ICON = 24                # 卡片标题前的小图标（游戏聊天 / Discord 语音）
 LOGO = 46
 
 
@@ -49,6 +50,50 @@ def hero(scale):
     return Image.composite(bg, im, mask)
 
 
+def _icon_canvas(scale, ss=4):
+    n = int(ICON * scale) * ss
+    return Image.new("RGBA", (n, n), (0, 0, 0, 0)), n, ss
+
+
+def _finish(im, scale):
+    n = int(ICON * scale)
+    return im.resize((n, n), Image.LANCZOS)
+
+
+def icon_chat(scale):
+    """游戏聊天：两个叠在一起的对话气泡（后面的暗、前面的金色）。"""
+    im, n, ss = _icon_canvas(scale)
+    d = ImageDraw.Draw(im)
+    u = n / 24.0
+    w = max(1, int(1.8 * u))
+    back, front = (0x8a, 0x6a, 0x3a, 255), (0xed, 0xaf, 0x00, 255)
+    d.rounded_rectangle([1 * u, 2 * u, 15 * u, 12 * u], radius=3 * u, outline=back, width=w)
+    d.polygon([(4 * u, 11.2 * u), (4 * u, 15 * u), (8 * u, 11.2 * u)], fill=back)
+    d.rounded_rectangle([7 * u, 8 * u, 23 * u, 19 * u], radius=3.2 * u, fill=(0x24, 0x17, 0x0f, 255), outline=front, width=w)
+    d.polygon([(18 * u, 18.4 * u), (20 * u, 22.5 * u), (14.5 * u, 18.4 * u)], fill=front)
+    for i, x in enumerate((11.5, 15, 18.5)):
+        r = 1.15 * u
+        d.ellipse([x * u - r, 13.5 * u - r, x * u + r, 13.5 * u + r], fill=front)
+    return _finish(im, scale)
+
+
+def icon_voice(scale):
+    """Discord 语音：一支话筒，右边三道声波。颜色和翻译页里「语音」频道一样（浅蓝）。"""
+    im, n, ss = _icon_canvas(scale)
+    d = ImageDraw.Draw(im)
+    u = n / 24.0
+    w = max(1, int(1.8 * u))
+    c, soft = (0x8f, 0xd3, 0xff, 255), (0x8f, 0xd3, 0xff, 150)
+    d.rounded_rectangle([5 * u, 2 * u, 11 * u, 13.5 * u], radius=3 * u, fill=c)
+    d.arc([2.5 * u, 6 * u, 13.5 * u, 17 * u], start=0, end=180, fill=c, width=w)
+    d.line([(8 * u, 17 * u), (8 * u, 21 * u)], fill=c, width=w)
+    d.line([(4.8 * u, 21.2 * u), (11.2 * u, 21.2 * u)], fill=c, width=w)
+    for i, r in enumerate((3.2, 6.0, 8.8)):
+        col = c if i < 2 else soft
+        d.arc([15 * u - r * u, 9 * u - r * u, 15 * u + r * u, 9 * u + r * u], start=-50, end=50, fill=col, width=w)
+    return _finish(im, scale)
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     icon = Image.open(os.path.join(ROOT, "assets", "icon.png")).convert("RGBA")
@@ -59,6 +104,8 @@ def main():
         n = int(LOGO * s)
         icon.resize((n, n), Image.LANCZOS).save(os.path.join(OUT, "logo_%d.png" % pct), optimize=True)
         icon_hant.resize((n, n), Image.LANCZOS).save(os.path.join(OUT, "logo_hant_%d.png" % pct), optimize=True)
+        icon_chat(s).save(os.path.join(OUT, "ic_chat_%d.png" % pct), optimize=True)
+        icon_voice(s).save(os.path.join(OUT, "ic_voice_%d.png" % pct), optimize=True)
     total = sum(os.path.getsize(os.path.join(OUT, f)) for f in os.listdir(OUT))
     print("ui assets:", len(os.listdir(OUT)), "files", total // 1024, "KB")
 

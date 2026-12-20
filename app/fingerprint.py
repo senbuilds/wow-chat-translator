@@ -13,6 +13,7 @@ import ctypes
 import ctypes.wintypes as wt
 import hashlib
 import re
+import sys
 import uuid
 
 SALT = "chatbridge-fp-v1"
@@ -118,8 +119,22 @@ def _system_disk_serial():
         return None
 
 
+def _collect_mac():
+    """macOS：硬件 UUID 当 board，机器序列号当 machine（都是这台机器固定的，重装系统不变）；打码方式和 Windows 一样。"""
+    import plat
+    uid, serial, model = plat.hardware_ids()
+    parts = {}
+    if uid and uid not in BAD_UUIDS:
+        parts["board"] = _hash("board", uid)
+    if serial and len(serial) >= 6:
+        parts["machine"] = _hash("machine", serial.lower())
+    return parts, any(w in (model or "").lower() for w in VM_WORDS)
+
+
 def collect():
     """返回 ({"board"/"machine"/"disk": 打过码的值}, 是不是虚拟机)。"""
+    if sys.platform == "darwin":
+        return _collect_mac()
     board, maker, model = _smbios()
     parts = {}
     if board:
