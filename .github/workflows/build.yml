@@ -1,6 +1,6 @@
 # Builds the Windows installer from this repository's source code.
-# Every published installer comes from a run of this workflow; signing is added as a later step
-# (SignPath) and needs a maintainer's manual approval for each release.
+# This run checks that the source builds and produces an unsigned installer. Published installers are
+# built from the same source and code-signed on the maintainer's machine; the certificate is not on the runner.
 name: build
 
 on:
@@ -32,7 +32,7 @@ jobs:
         run: python tests/test_addon.py
 
       - name: Build installer
-        run: python build.py
+        run: python build.py --no-sign
 
       - name: Rename installer
         shell: pwsh
