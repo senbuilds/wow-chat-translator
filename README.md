@@ -7,7 +7,7 @@ arrive and shown on a page next to the in-game chat box; what you type can be tr
 **Now on Mac.** RuneLingo runs on Windows 10 / 11 and on macOS 14 or later (Apple silicon). Most WoW chat translators that
 translate full sentences need a Windows program. [Mac setup guide](https://runelingo.com/en/wow-chat-translator-mac.html)
 
-Formerly **ChatBridge**. Website and download: <https://runelingo.com/en/> · [Changelog](CHANGELOG.md) ·
+Website and download: <https://runelingo.com/en/> · [Changelog](CHANGELOG.md) ·
 [CurseForge](https://www.curseforge.com/wow/addons/chatbridge-translator) ·
 [Wago](https://addons.wago.io/addons/runelingo) ·
 [WoWInterface](https://www.wowinterface.com/downloads/info27338-RuneLingo-Real-TimeIn-GameChatTranslatorOpenSource9Languages.html) ·
@@ -31,7 +31,7 @@ Guides in other languages: [한국어](https://runelingo.com/ko/guide/) · [Ру
 
 ## How it works
 
-Game addons cannot go online. The addon in `addon/ChatBridge` encodes incoming chat as a small colour strip in the top-left
+Game addons cannot go online. The addon in `addon/ChatBridge` encodes incoming chat as a small colour strip in the bottom-right
 corner of the game window. The desktop program in `app/` reads the pixels of that strip from the screen, decodes the chat,
 translates it and draws the translation over the addon's page in the game.
 The program **only reads screen pixels**: it does not read game memory or change game files. When it pastes a translation for
@@ -90,7 +90,7 @@ of Blizzard Entertainment.
 
 ## 中文说明
 
-**RuneLingo 魔兽聊天翻译**（原名 ChatBridge）是一款魔兽世界实时聊天翻译工具。别人的发言自动翻译成你的语言，显示在游戏聊天框旁的
+**RuneLingo 魔兽聊天翻译**是一款魔兽世界实时聊天翻译工具。别人的发言自动翻译成你的语言，显示在游戏聊天框旁的
 「翻译」页；你输入的文字按 `Ctrl+T` 翻译成服务器语言后发出。支持魔兽世界全部 9 种客户端语言互译，内置术语库，缩写和黑话按游戏里的意思翻。
 
 - 官网与下载：<https://runelingo.com> · 教程：[安装](https://runelingo.com/guide/install.html) ·
