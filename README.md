@@ -58,9 +58,7 @@ python build.py                 # build; output goes to dist/
 
 Addon tests: `pip install lupa`, then `python tests/test_addon.py`.
 
-Release installers are currently built by the maintainer from this source with `build.py` and are not code-signed yet, so
-Windows SmartScreen shows a warning on first run. The same build can be reproduced with GitHub Actions
-(`.github/workflows/build.yml`).
+Release installers are built by the maintainer from this source with `build.py` (Windows) and `mac/build_mac.py` (macOS).
 
 ## Privacy
 
@@ -73,8 +71,10 @@ Windows SmartScreen shows a warning on first run. The same build can be reproduc
 
 ## Code signing policy
 
-Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
-(The application is under review; installers are unsigned until it is approved.)
+- Windows installers are signed with a Certum Open Source Code Signing certificate. The publisher shown by Windows is
+  "Open Source Developer Sen Hu".
+- macOS builds are signed with an Apple Developer ID certificate ("Spokes Technology Ltd.") and notarised by Apple.
+- Only release builds made from this repository are signed.
 
 - Committers and reviewers: [senbuilds](https://github.com/senbuilds)
 - Approvers: [senbuilds](https://github.com/senbuilds)
