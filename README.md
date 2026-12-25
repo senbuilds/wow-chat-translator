@@ -8,7 +8,7 @@ arrive and shown on a page next to the in-game chat box; what you type can be tr
 translate full sentences need a Windows program. [Mac setup guide](https://runelingo.com/en/wow-chat-translator-mac.html)
 
 Website and download: <https://runelingo.com/en/> · [Changelog](CHANGELOG.md) ·
-[CurseForge](https://www.curseforge.com/wow/addons/chatbridge-translator) ·
+[CurseForge](https://www.curseforge.com/wow/addons/runelingo-forever-chat-translator) ·
 [Wago](https://addons.wago.io/addons/runelingo) ·
 [WoWInterface](https://www.wowinterface.com/downloads/info27338-RuneLingo-Real-TimeIn-GameChatTranslatorOpenSource9Languages.html) ·
 [Install guide (Chinese)](https://runelingo.com/guide/install.html)

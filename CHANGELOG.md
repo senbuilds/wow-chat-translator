@@ -1,6 +1,6 @@
 # 更新日志 · Changelog
 
-程序安装包在官网下载：<https://runelingo.com>（启动器里点「检查更新」可以直接升级）。游戏插件也在 [CurseForge](https://www.curseforge.com/wow/addons/chatbridge-translator)。
+程序安装包在官网下载：<https://runelingo.com>（启动器里点「检查更新」可以直接升级）。游戏插件也在 [CurseForge](https://www.curseforge.com/wow/addons/runelingo-forever-chat-translator)。
 日期按 UTC。
 
 ## 2.2.12（2026-12-20）
