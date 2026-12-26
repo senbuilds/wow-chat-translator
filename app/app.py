@@ -2319,6 +2319,11 @@ class Overlay:
         if docked == self.docked:
             return
         self.docked = docked
+        if plat.MAC:
+            # Text state changes on every insertion. The hidden Tk widgets
+            # must not request the arrow cursor when redisplayed.
+            for view in (self.log, self.usage_view):
+                view.configure(cursor="" if docked else "arrow")
         self.placed = None
         for w in (self.bar, self.grip, self.log, self.usage_view, self.hint_cover, self.card_cover):
             w.pack_forget()
@@ -2449,10 +2454,14 @@ class Overlay:
                         self.card_cover.lift()
                     else:
                         self.card_cover.place_forget()
-                    self.root.geometry(want.split("|")[0])
-                    self.root.deiconify()
-                    self.root.attributes("-topmost", True)
-                    self._click_through(True)
+                    if plat.MAC:
+                        plat.place_mirror(self.root, width, height, origin[0] + x + pad, origin[1] + y + pad)
+                    else:
+                        self.root.geometry(want.split("|")[0])
+                    if not plat.MAC or self.root.state() != "normal":
+                        self.root.deiconify()
+                        self.root.attributes("-topmost", True)
+                        self._click_through(True)
                     self.log.see("end")
                 else:
                     self.root.withdraw()

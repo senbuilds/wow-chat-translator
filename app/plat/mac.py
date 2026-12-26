@@ -417,6 +417,11 @@ def _frameworks():
     return _sck
 
 
+# A denial applies to the whole overlay, not just one capture rectangle.
+# The launcher restarts the overlay after a permissions change.
+_capture_declined = threading.Event()
+
+
 def _shareable(timeout=5.0, max_age=3.0):
     """系统里现在能录的窗口清单（SCShareableContent）。没授权或超时返回 None。"""
     now = time.monotonic()
@@ -426,6 +431,8 @@ def _shareable(timeout=5.0, max_age=3.0):
     done, box = threading.Event(), {}
 
     def handler(content, error):
+        if error is not None and error.code() == SCK.SCStreamErrorUserDeclined:
+            _capture_declined.set()
         box["c"] = content
         done.set()
 
@@ -463,6 +470,9 @@ class _Stream:
             self.frames += 1
 
     def start(self):
+        if _capture_declined.is_set() or not capture_access():
+            self.error = "permission"
+            return False
         fw = _frameworks()
         SCK, CoreMedia = fw["SCK"], fw["CoreMedia"]
         window = _sc_window(self.hwnd)
@@ -493,6 +503,8 @@ class _Stream:
         done, box = threading.Event(), {}
 
         def started(error):
+            if error is not None and error.code() == SCK.SCStreamErrorUserDeclined:
+                _capture_declined.set()
             box["e"] = error
             done.set()
 
@@ -670,12 +682,27 @@ def keep_on_top(tk_window):
     ns.setHidesOnDeactivate_(False)
 
 
+def _pass_pointer(window):
+    # Tk and NSTextView can install cursor rectangles independently of clicks.
+    # disableCursorRects is counted, so never nest it on repeated renders.
+    if window.areCursorRectsEnabled():
+        window.disableCursorRects()
+    if not window.ignoresMouseEvents():
+        window.setIgnoresMouseEvents_(True)
+
+
 def click_through(tk_window, on):
     """on：鼠标点击穿过去落到游戏上。"""
     keep_on_top(tk_window)
     ns = toplevel_handle(tk_window)
     if ns is not None:
-        ns.setIgnoresMouseEvents_(bool(on))
+        if on:
+            _pass_pointer(ns)
+        else:
+            ns.setIgnoresMouseEvents_(False)
+            if not ns.areCursorRectsEnabled():
+                ns.enableCursorRects()
+                ns.invalidateCursorRectsForView_(ns.contentView())
 
 
 def transparent_bg(tk_window, color):
@@ -694,6 +721,17 @@ def transparent_bg(tk_window, color):
     except Exception:
         _mirrors.pop(key, None)
         tk_window.attributes("-alpha", 1.0)          # 建不成：至少把 Tk 自己画的显示出来
+
+
+def place_mirror(tk_window, width, height, x, y):
+    # Keep Tk mapped for text metrics, but outside every display. Even an
+    # alpha-zero Tk window can update its cursor when the pointer enters.
+    mirror = _mirrors.get(str(tk_window))
+    if mirror is not None:
+        mirror.target = (x, y)
+        x = int(max(left + w for left, _, w, _, _ in _screens())) + 64
+        y = 0
+    tk_window.geometry("%dx%d+%d+%d" % (width, height, x, y))
 
 
 def mirror_window(tk_window):
@@ -715,6 +753,17 @@ def _flipped():
             _flipped_cls = objc.lookUpClass("RLFlippedView")
         except objc.nosuchclass_error:
             class RLFlippedView(AppKit.NSView):
+                def hitTest_(self, point):
+                    return None
+
+                def drawRect_(self, rect):
+                    if hasattr(self, "caption"):
+                        self.caption.drawInRect_(self.bounds())
+                    if hasattr(self, "storage"):
+                        layout = self.storage.layoutManagers()[0]
+                        layout.drawGlyphsForGlyphRange_atPoint_(layout.glyphRangeForTextContainer_(
+                            layout.textContainers()[0]), self.text_origin)
+
                 def isFlipped(self):
                     return True
             _flipped_cls = RLFlippedView
@@ -734,14 +783,17 @@ class TextMirror:
         self.key = self._rgb(key)
         self.last = None
         self.alive = True
+        self.target = None
         rect = AppKit.NSMakeRect(0, 0, 10, 10)
-        win = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
-            rect, AppKit.NSWindowStyleMaskBorderless, AppKit.NSBackingStoreBuffered, False)
+        win = AppKit.NSPanel.alloc().initWithContentRect_styleMask_backing_defer_(
+            rect, AppKit.NSWindowStyleMaskBorderless | AppKit.NSWindowStyleMaskNonactivatingPanel,
+            AppKit.NSBackingStoreBuffered, False)
+        win.setBecomesKeyOnlyIfNeeded_(True)
         win.setReleasedWhenClosed_(False)
         win.setOpaque_(False)
         win.setBackgroundColor_(AppKit.NSColor.clearColor())
         win.setHasShadow_(False)
-        win.setIgnoresMouseEvents_(True)
+        _pass_pointer(win)
         win.setHidesOnDeactivate_(False)
         win.setLevel_(AppKit.NSStatusWindowLevel)
         win.setCollectionBehavior_(AppKit.NSWindowCollectionBehaviorCanJoinAllSpaces
@@ -883,7 +935,15 @@ class TextMirror:
                 self.win.orderOut_(None)
             self.last = None
             return
+        # Both the transparent Tk host and the Cocoa text panel must pass
+        # mouse events to WoW, including after Tk remaps the host window.
+        _pass_pointer(ns)
+        _pass_pointer(self.win)
         frame = ns.frame()
+        if self.target is not None:
+            x, y = self.target
+            top = AppKit.NSScreen.screens()[0].frame().size.height
+            frame = AppKit.NSMakeRect(x, top - y - frame.size.height, frame.size.width, frame.size.height)
         where = (frame.origin.x, frame.origin.y, frame.size.width, frame.size.height)
         items = self._describe()
         if self.last is None or where != self.last[0]:
@@ -894,7 +954,7 @@ class TextMirror:
         self.last = (where, items)
         if not self.win.isVisible() or self.win.level() != ns.level():
             self.win.setLevel_(ns.level())
-            self.win.orderWindow_relativeTo_(AppKit.NSWindowAbove, ns.windowNumber())
+            self.win.orderFrontRegardless()
 
     def _box(self, geo, bg):
         view = _flipped().alloc().initWithFrame_(AppKit.NSMakeRect(*geo))
@@ -906,7 +966,18 @@ class TextMirror:
 
     def _draw(self, items):
         content = self.win.contentView()
-        for v in list(content.subviews()):
+        # Incoming lines only change glyphs. Keep the native view and its
+        # bounds stable so AppKit need not recompute the pointer target.
+        previous = self.last[1] if self.last is not None else ()
+        boxes = list(content.subviews())
+        if (len(boxes) == len(items) == len(previous)
+                and all(old[:3] == new[:3] and (old == new or new[0] == "text")
+                        for old, new in zip(previous, items))):
+            for box, old, new in zip(boxes, previous, items):
+                if old != new:
+                    self._draw_text(box, new[1], *new[3:])
+            return
+        for v in boxes:
             v.removeFromSuperview()
         for item in items:
             kind, geo, bg = item[0], item[1], item[2]
@@ -933,23 +1004,20 @@ class TextMirror:
                      AppKit.NSParagraphStyleAttributeName: para}
             text.appendAttributedString_(AppKit.NSAttributedString.alloc().initWithString_attributes_(value, attrs))
             first = False
-        view = AppKit.NSTextView.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, width, 10))
-        view.setDrawsBackground_(False)
-        view.setEditable_(False)
-        view.setSelectable_(False)
-        view.setTextContainerInset_((0, 0))
-        container = view.textContainer()
+        # Draw glyphs without attaching a text editor or its tracking areas.
+        storage = AppKit.NSTextStorage.alloc().initWithAttributedString_(text)
+        layout = AppKit.NSLayoutManager.alloc().init()
+        container = AppKit.NSTextContainer.alloc().initWithContainerSize_((width, 1.0e7))
         container.setLineFragmentPadding_(0)
-        container.setWidthTracksTextView_(False)
-        container.setContainerSize_((width, 1.0e7))
-        view.textStorage().setAttributedString_(text)
-        layout = view.layoutManager()
+        layout.addTextContainer_(container)
+        storage.addLayoutManager_(layout)
         layout.ensureLayoutForTextContainer_(container)
         used = layout.usedRectForTextContainer_(container).size.height
         x = padx + edge
         y = (geo[3] - pady - edge - used) if at_bottom else y_top
-        view.setFrame_(AppKit.NSMakeRect(x, y, width, used + 2))
-        box.addSubview_(view)
+        box.text_origin = (x, y)
+        box.storage = storage
+        box.setNeedsDisplay_(True)
 
     def _draw_label(self, box, geo, text, fg, font, justify):
         field = AppKit.NSTextField.labelWithString_(text)
@@ -962,7 +1030,9 @@ class TextMirror:
         size = field.fittingSize()
         field.setFrame_(AppKit.NSMakeRect(max(0, (geo[2] - size.width) / 2), max(0, (geo[3] - size.height) / 2),
                                           min(geo[2], size.width), min(geo[3], size.height)))
-        box.addSubview_(field)
+        view = _flipped().alloc().initWithFrame_(field.frame())
+        view.caption = field.attributedStringValue()
+        box.addSubview_(view)
 
 
 # ---------------------------------------------------------------------------

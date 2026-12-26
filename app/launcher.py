@@ -1674,8 +1674,7 @@ class Launcher:
         if self.running():
             return
         self.crash_alert = ""
-        if plat.MAC and not plat.capture_access():
-            plat.capture_access(ask=True)        # 第一次启动：让系统弹出屏幕录制的授权提示（系统只弹一次）
+        # Request macOS permissions only from the user's privacy button.
         self.proc = subprocess.Popen(self.overlay_command(), cwd=os.path.dirname(app.CONFIG_PATH) or None,
                                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         self.tick_once()
