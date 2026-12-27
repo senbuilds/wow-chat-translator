@@ -2236,6 +2236,8 @@ class Overlay:
 
         root = self.root = tk.Tk()
         plat.background_process()
+        if plat.MAC and cfg.get("dock", True):
+            root.attributes("-alpha", 0.0)
         root.title("RuneLingo")
         root.overrideredirect(True)
         root.attributes("-topmost", True)
@@ -2315,6 +2317,15 @@ class Overlay:
     def _click_through(self, on):
         plat.click_through(self.root, on)
 
+    def _hide_overlay(self):
+        if plat.MAC:
+            plat.hide_mirror(self.root)
+        else:
+            self.root.withdraw()
+
+    def _overlay_visible(self):
+        return plat.overlay_visible(self.root) if plat.MAC else self.root.state() != "withdrawn"
+
     def _set_mode(self, docked):
         if docked == self.docked:
             return
@@ -2333,7 +2344,7 @@ class Overlay:
             self.root.attributes("-alpha", 1.0)
             plat.transparent_bg(self.root, BG)              # 背景透明：底下是游戏里画的半透明底板
             self._tint(BG, CLEAR)
-            self.root.withdraw()            # 等 _place 算好位置再显示
+            self._hide_overlay()
         else:
             self.bar.pack(fill="x", side="top")
             (self.usage_view if self.usage_on else self.log).pack(fill="both", expand=True, side="top")
@@ -2464,7 +2475,7 @@ class Overlay:
                         self._click_through(True)
                     self.log.see("end")
                 else:
-                    self.root.withdraw()
+                    self._hide_overlay()
         # 游戏关掉一分钟后自己退出，免得后台一直留着一个看不见的程序
         if self.capture.window_ok:
             self.game_gone_since = None
@@ -3582,7 +3593,7 @@ def overlay_selfcheck(ov):
     pad = int(ov.cfg.get("dock_inset", 2))
     note(placed(ov.card_cover) and [int(info[k]) for k in ("x", "y", "width", "height")] == [16 - pad, 77 - pad, 380, 59],
          "刚连上、还没人说话：等待卡盖在插件那张卡的位置上")
-    note(placed(ov.log) and not placed(ov.usage_view) and ov.root.state() != "withdrawn", "翻译页显示的是聊天记录")
+    note(placed(ov.log) and not placed(ov.usage_view) and ov._overlay_visible(), "翻译页显示的是聊天记录")
     ov._handle(("hello", "2.15", "Tester"))
     settle(card_rect)
     note(placed(ov.card_cover) and "已连上游戏" in text(), "「已连上游戏」这类程序自己的提示不算聊天：等待卡还盖着")
@@ -3645,11 +3656,11 @@ def overlay_selfcheck(ov):
     ov._handle(("chat", "?", "", "", None, None, None))
     ov._handle(("dock", "garbage,,x"))
     settle()
-    note(ov.root.state() == "withdrawn", "位置消息是坏的：当成翻译页没开，藏起来，不报错")
+    note(not ov._overlay_visible(), "位置消息是坏的：当成翻译页没开，藏起来，不报错")
     settle(no_card)
-    note(ov.root.state() != "withdrawn" and not placed(ov.card_cover) and placed(ov.log), "翻译页重新打开：显示出来，没有卡")
+    note(ov._overlay_visible() and not placed(ov.card_cover) and placed(ov.log), "翻译页重新打开：显示出来，没有卡")
     settle("0")
-    note(ov.root.state() == "withdrawn", "游戏里关掉翻译页：整个窗口藏起来")
+    note(not ov._overlay_visible(), "游戏里关掉翻译页：整个窗口藏起来")
     before = ov.stats["chat"]
     ov._handle(("chat", "H", "\u2192Friend", "omw, 2 min", None, None, ""))
     note("[密语] \u2192Friend: omw, 2 min" in text() and ov.stats["chat"] == before,

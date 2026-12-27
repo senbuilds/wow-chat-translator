@@ -718,9 +718,27 @@ def transparent_bg(tk_window, color):
     try:
         _mirrors[key] = TextMirror(tk_window, color)
         tk_window.attributes("-alpha", 0.0)
+        tk_window.geometry("+%d+0" % (int(max(left + w for left, _, w, _, _ in _screens())) + 64))
     except Exception:
         _mirrors.pop(key, None)
         tk_window.attributes("-alpha", 1.0)          # 建不成：至少把 Tk 自己画的显示出来
+
+
+def hide_mirror(tk_window):
+    # Remapping even a transparent Tk window can activate the overlay.
+    mirror = _mirrors.get(str(tk_window))
+    if mirror is None:
+        tk_window.withdraw()
+        return
+    mirror.target = None
+    mirror.last = None
+    if mirror.win.isVisible():
+        mirror.win.orderOut_(None)
+
+
+def overlay_visible(tk_window):
+    mirror = _mirrors.get(str(tk_window))
+    return mirror.target is not None if mirror else tk_window.state() != "withdrawn"
 
 
 def place_mirror(tk_window, width, height, x, y):
@@ -928,6 +946,8 @@ class TextMirror:
 
     # ---- 画 ----
     def render(self):
+        if self.target is None:
+            return
         # 翻译页藏着的时候不碰它：第一次找它的系统窗口要临时改标题，还没摆好就改会让 Tk 把位置算偏（实测下移 32 点）
         ns = None if self.tk.state() == "withdrawn" else toplevel_handle(self.tk)
         if ns is None or not ns.isVisible():
